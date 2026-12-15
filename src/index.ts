@@ -15,7 +15,9 @@ import type {
 } from './types.js'
 import {
   type Limits,
-  evidenceError,
+  sourceError,
+  supportMapError,
+  validSupport,
   keys,
   only,
   present,
@@ -61,7 +63,8 @@ export function createRegistry(profiles: readonly Profile[]) {
       const error =
         profileError(profile) ??
         parseLimits(profile, true).errors[0]?.[1] ??
-        evidenceError(profile.rules, profile.selector, asOf, stableAccountId)
+        sourceError(profile.rules, profile.selector, asOf, stableAccountId) ??
+        supportMapError(profile.rules.supports)
       return error ? ({ ok: false, reason: error } as const) : ({ ok: true, profile } as const)
     },
   }
@@ -149,31 +152,34 @@ export function evaluate(
   if (writes && fields?.visibility !== undefined) required.add('VISIBILITY')
   if (writes && fields?.scheduleAt !== undefined) required.add('SCHEDULE')
 
-  function summarize(e: Evidence, role: keyof Decision['evidence']): EvidenceSummary {
-    const reason =
-      // An extra constraint prevents approval but leaves v1 evidence intact.
-      (role === 'rules' ? profileIdentityError(p) : null) ??
-      evidenceError(e, p?.selector, asOf, cap?.stableAccountId, role === 'account')
-    const supports: EvidenceSummary['supports'] = {}
-    for (const action of required) {
-      const value = reason ? undefined : e.supports[action]
-      supports[action] = value === 'SUPPORTED' || value === 'UNSUPPORTED' ? value : 'UNKNOWN'
+  const roles = ['rules', 'adapter', 'account'] as const
+  const sources = { rules: p?.rules, adapter: cap?.adapter, account: cap?.account }
+  const ruleError =
+    profileIdentityError(p) ?? sourceError(sources.rules, p?.selector, asOf, cap?.stableAccountId)
+  function summarize(e: Evidence, error: string | null): EvidenceSummary {
+    return {
+      digest: record(e) ? digest(e) : null,
+      reason: error ?? (record(e.supports) ? null : 'MISSING_EVIDENCE'),
+      supports: {},
     }
-    return { digest: record(e) ? digest(e) : null, reason, supports }
   }
   const evidence = {
-    rules: summarize(p?.rules, 'rules'),
-    adapter: summarize(cap?.adapter, 'adapter'),
-    account: summarize(cap?.account, 'account'),
+    rules: summarize(sources.rules, ruleError),
+    adapter: summarize(
+      sources.adapter,
+      sourceError(sources.adapter, p?.selector, asOf, cap?.stableAccountId)
+    ),
+    account: summarize(
+      sources.account,
+      sourceError(sources.account, p?.selector, asOf, cap?.stableAccountId, true)
+    ),
   }
-  const roles = ['rules', 'adapter', 'account'] as const
-  const sources = [p?.rules, cap?.adapter, cap?.account]
   let window =
     !required.size || roles.some((role) => evidence[role].reason !== null)
       ? null
       : {
-          startsAt: Math.max(...sources.map((e) => e.verifiedAt)),
-          expiresAt: Math.min(...sources.map((e) => e.expiresAt)),
+          startsAt: Math.max(...roles.map((role) => sources[role].verifiedAt)),
+          expiresAt: Math.min(...roles.map((role) => sources[role].expiresAt)),
         }
 
   if (writes) {
@@ -184,7 +190,7 @@ export function evaluate(
     if (conflict) shared.unknown('cover.sha256', 'CONFLICTING_ASSETS')
     // Invalidated platform evidence cannot impose its old limits. Independent
     // facts (e.g. a damaged video) and valid prohibitions still count.
-    const { limits: rules, errors } = evidence.rules.reason
+    const { limits: rules, errors } = ruleError
       ? { limits: {}, errors: [] }
       : parseLimits(p, required.has('COVER'))
     for (const [key, code] of errors) {
@@ -211,11 +217,14 @@ export function evaluate(
     const { unknown, block } = report(action)
     for (const role of roles) {
       const { supports, reason } = evidence[role]
+      const value = reason ? undefined : sources[role].supports[action]
+      const valid = validSupport(value)
+      supports[action] = valid ? value : 'UNKNOWN'
       const path = role + '.' + action
       if (supports[action] === 'UNSUPPORTED') {
         block(path, 'UNSUPPORTED', '该动作不受支持')
       } else if (supports[action] !== 'SUPPORTED') {
-        unknown(path, reason ?? 'NO_EVIDENCE')
+        unknown(path, reason ?? (value !== undefined && !valid ? 'INVALID_SUPPORT' : 'NO_EVIDENCE'))
       }
     }
     const applicable = issues.filter(

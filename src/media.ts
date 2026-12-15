@@ -117,9 +117,8 @@ type Stream = Asset['report']['streamInventory'][number]
 function displayConflict(s: Stream, key: 'displayWidth' | 'displayHeight') {
   if (s.pixelAspect !== undefined && s.pixelAspect !== '1:1') return 'pixelAspect'
   if (s.rotation === undefined) {
-    // A projection can omit the angle. A quarter turn can only preserve or
-    // swap the two known axes. Never choose an angle or fill a missing value.
-    if (!positive(s.width) || !positive(s.height)) return null
+    // Each positive display value must match an observed encoded axis.
+    // A missing axis cannot justify an arbitrary value on either side.
     if (s[key] !== s.width && s[key] !== s.height) return key
     return s.width !== s.height && s.displayWidth === s.displayHeight ? key : null
   }

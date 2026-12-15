@@ -1,4 +1,4 @@
-import type { Evidence, Fraction, Profile, Selector } from './types.js'
+import { actions, type Evidence, type Fraction, type Profile, type Selector, type Support } from './types.js'
 
 export const record = (v: unknown) => v !== null && typeof v === 'object' && !Array.isArray(v)
 export const only = (v: object, keys: readonly string[]) =>
@@ -115,9 +115,20 @@ export function parseLimits(p: Profile, usesCover: boolean) {
   return { limits, errors }
 }
 
-export function evidenceError(e: Evidence, selector: Selector, now: number, id?: string, account = false) {
-  if (!record(e) || !present(e.revision) || !present(e.source) || !record(e.scope) || !record(e.supports))
-    return 'MISSING_EVIDENCE'
+export const validSupport = (value: unknown): value is Support =>
+  value === 'SUPPORTED' || value === 'UNSUPPORTED' || value === 'UNKNOWN'
+
+// Registry lookup validates the full declaration. A missing entry is legal
+// in a partial map, but a misspelled key or an invalid value is not.
+export function supportMapError(map: Evidence['supports']) {
+  if (!record(map)) return 'MISSING_EVIDENCE'
+  return only(map, actions) && Object.values(map).every(validSupport) ? null : 'INVALID_SUPPORT'
+}
+
+// Source identity, scope and lifetime also govern the platform's limits.
+// The action table is a separate claim made by that source.
+export function sourceError(e: Evidence, selector: Selector, now: number, id?: string, account = false) {
+  if (!record(e) || !present(e.revision) || !present(e.source) || !record(e.scope)) return 'MISSING_EVIDENCE'
   if (!only(e, ['revision', 'source', 'verifiedAt', 'expiresAt', 'revoked', 'scope', 'supports']))
     return 'UNKNOWN_EVIDENCE'
   if (e.revoked !== undefined && e.revoked !== false) return 'REVOKED'
