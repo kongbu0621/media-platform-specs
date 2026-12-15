@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto'
+import { digest, snapshot } from './snapshot.js'
 import { actions } from './types.js'
 import type {
   Action,
@@ -25,46 +25,22 @@ import {
   selectorValid,
   validTime,
 } from './contracts.js'
-import { media, type Reporter } from './media.js'
+import { conflictingAssets, media, type Reporter } from './media.js'
+export { digest } from './snapshot.js'
 export * from './types.js'
 export { exampleProfiles, exampleCapabilities } from './samples.js'
 
-function canonical(x: unknown): string {
-  if (typeof x === 'string' && !x.isWellFormed()) throw TypeError('INVALID_UNICODE')
-  if (typeof x === 'number' && !Number.isSafeInteger(x)) throw TypeError('UNSAFE_NUMBER')
-  if (Array.isArray(x)) return '[' + Array.from(x, canonical).join(',') + ']'
-  if (x && typeof x === 'object') {
-    if (Object.getPrototypeOf(x) !== Object.prototype) throw TypeError('JSON_OBJECT_REQUIRED')
-    const obj = x as Record<string, unknown>
-    return (
-      '{' +
-      Object.keys(obj)
-        .sort()
-        .map((k) => canonical(k) + ':' + canonical(obj[k]))
-        .join(',') +
-      '}'
-    )
-  }
-  if (x === null || ['boolean', 'string', 'number'].includes(typeof x)) return JSON.stringify(x)
-  throw TypeError('NON_JSON_VALUE')
-}
-export const digest = (x: unknown) => createHash('sha256').update(canonical(x)).digest('hex')
-function freeze<T>(value: T): Readonly<T> {
-  if (value && typeof value === 'object') for (const v of Object.values(value)) freeze(v)
-  return Object.freeze(value)
-}
-
 export function createRegistry(profiles: readonly Profile[]) {
-  const snapshots: readonly Profile[] = freeze(structuredClone(Array.isArray(profiles) ? profiles : []))
+  const snapshots: readonly Profile[] = snapshot(Array.isArray(profiles) ? profiles : [])
   return {
     resolve(selector: Selector, asOf: number, revision?: string) {
-      if (!selectorValid(selector))
-        return { ok: false, reason: 'NO_MATCH' } as const
+      const choice = record(selector) ? snapshot(selector) : selector
+      if (!selectorValid(choice)) return { ok: false, reason: 'NO_MATCH' } as const
       const matches = snapshots.filter(
         (p) =>
           record(p) &&
           record(p.selector) &&
-          keys.every((k) => p.selector[k] === selector[k]) &&
+          keys.every((k) => p.selector[k] === choice[k]) &&
           (revision === undefined || revision === p.revision)
       )
       if (matches.length !== 1)
@@ -86,12 +62,7 @@ const combine = (states: Result[]): Result =>
       ? 'UNRESOLVED'
       : 'ALLOW'
 
-function checkFields(
-  fields: Fields,
-  p: Limits,
-  required: ReadonlySet<Action>,
-  { block, unknown, measure }: Reporter
-) {
+function checkFields(fields: Fields, p: Limits, { block, unknown, measure }: Reporter) {
   if (!record(fields)) {
     unknown('fields', 'BAD_VALUE')
     return
@@ -121,8 +92,6 @@ function checkFields(
     unknown('declaration', 'BAD_VALUE')
   else if (p.declarationRequired === true && fields.declaration !== true)
     block('declaration', 'REQUIRED', '请完成必要声明')
-  if (required.has('VISIBILITY') && !present(fields.visibility))
-    block('visibility', 'MISSING', '请选择可见范围')
 }
 
 /** Evaluate only the requested operations. UTC instants are integer milliseconds. */
@@ -138,15 +107,19 @@ export function evaluate(
     capabilityDigest = digest(cap)
   const issues: Finding[] = [],
     measurements: Decision['measurements'] = []
-  const report: Reporter = {
-    unknown: (path, code) => issues.push({ path, code, state: 'UNRESOLVED', hint: '请核实或补齐依据' }),
-    block: (path, code, hint) => issues.push({ path, code, state: 'BLOCK', hint }),
-    measure(m, exceeded) {
-      measurements.push(m)
-      if (exceeded) issues.push({ ...m, state: 'BLOCK', code: 'LIMIT', hint: '请调整该字段后重新预检' })
-    },
+  function report(scope: Finding['scope']): Reporter {
+    return {
+      unknown: (path, code) =>
+        issues.push({ scope, path, code, state: 'UNRESOLVED', hint: '请核实或补齐依据' }),
+      block: (path, code, hint) => issues.push({ scope, path, code, state: 'BLOCK', hint }),
+      measure(m, exceeded) {
+        measurements.push(m)
+        if (exceeded)
+          issues.push({ scope, ...m, state: 'BLOCK', code: 'LIMIT', hint: '请调整该字段后重新预检' })
+      },
+    }
   }
-  const { unknown, block } = report
+  const { unknown } = report('ALL')
   if (!validTime(asOf)) unknown('asOf', 'TIME_UNKNOWN')
   if (!only(cap, ['stableAccountId', 'requested', 'requireQuery', 'account', 'adapter']))
     unknown('capabilities', 'BAD_CAPABILITIES')
@@ -159,7 +132,6 @@ export function evaluate(
   if (cap?.requireQuery === true) required.add('QUERY')
   else if (cap?.requireQuery !== undefined && cap.requireQuery !== false) unknown('requireQuery', 'BAD_VALUE')
 
-  const common = issues.map((i) => i.state)
   const writes = [...required].some((a) => a !== 'QUERY')
   if (writes && facts?.cover !== undefined) required.add('COVER')
   if (writes && fields?.visibility !== undefined) required.add('VISIBILITY')
@@ -191,44 +163,52 @@ export function evaluate(
       }
 
   if (writes) {
-    if (!only(facts, ['video', 'cover'])) unknown('facts', 'BAD_VALUE')
+    const shared = report('WRITES')
+    const cover = report('COVER')
+    if (!only(facts, ['video', 'cover'])) shared.unknown('facts', 'BAD_VALUE')
+    const conflict = conflictingAssets(facts)
+    if (conflict) shared.unknown('cover.sha256', 'CONFLICTING_ASSETS')
     // Invalidated platform evidence cannot impose its old limits. Independent
     // facts (e.g. a damaged video) and valid prohibitions still count.
     const rules: Limits = evidence.rules.reason ? {} : { ...p }
     if (!evidence.rules.reason) {
       for (const [key, code] of ruleErrors(p, required.has('COVER'))) {
-        unknown(key, code)
+        const destination = key === 'cover' ? cover : shared
+        destination.unknown(key, code)
         delete rules[key]
       }
     }
-    media(facts?.video, 'video', rules, report)
-    if (required.has('COVER')) media(facts?.cover, 'cover', rules, report)
-    checkFields(fields, rules, required, report)
+    const mediaRules = conflict ? {} : rules
+    media(facts?.video, 'video', mediaRules, shared)
+    if (required.has('COVER')) media(facts?.cover, 'cover', mediaRules, cover)
+    checkFields(fields, rules, shared)
+    if (required.has('VISIBILITY') && !present(fields?.visibility))
+      report('VISIBILITY').block('visibility', 'MISSING', '请选择可见范围')
     if (required.has('SCHEDULE')) {
       const at = fields?.scheduleAt
       if (at === undefined || !validTime(at) || (validTime(asOf) && at <= asOf)) {
-        block('scheduleAt', 'INVALID_TIME', '请选择未来的时间')
+        report('SCHEDULE').block('scheduleAt', 'INVALID_TIME', '请选择未来的时间')
         window = null
       } else if (window) window.expiresAt = Math.min(window.expiresAt, at)
     }
   }
 
   const result: Decision['actions'] = {}
-  const writing = issues.map((i) => i.state)
   for (const action of actions.filter((a) => required.has(a))) {
-    const states: Result[] = ['ALLOW', ...(action === 'QUERY' ? common : writing)]
+    const { unknown, block } = report(action)
     for (const role of roles) {
       const { supports, reason } = evidence[role]
       const path = role + '.' + action
       if (supports[action] === 'UNSUPPORTED') {
         block(path, 'UNSUPPORTED', '该动作不受支持')
-        states.push('BLOCK')
       } else if (supports[action] !== 'SUPPORTED') {
         unknown(path, reason ?? 'NO_EVIDENCE')
-        states.push('UNRESOLVED')
       }
     }
-    result[action] = combine(states)
+    const applicable = issues.filter(
+      ({ scope }) => scope === 'ALL' || scope === action || (scope === 'WRITES' && action !== 'QUERY')
+    )
+    result[action] = combine(['ALLOW', ...applicable.map((i) => i.state)])
   }
   return {
     schema: 'Decision/v1',

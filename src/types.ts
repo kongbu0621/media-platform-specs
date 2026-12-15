@@ -65,6 +65,10 @@ export interface Asset {
   primary: number
   report: {
     schema: 'Inspection/v1'
+    inspector?: string
+    tools?: { ffprobe: string | null; ffmpeg: string | null }
+    reason?: string
+    sampleMs?: number | null
     inputSha256: string | null
     byteLength: number | null
     configDigest: string
@@ -99,6 +103,8 @@ export interface Facts {
   cover?: Asset
 }
 export interface Finding {
+  /** The condition applies to the request, all writes, or one named action. */
+  scope: 'ALL' | 'WRITES' | Action
   state: Exclude<Result, 'ALLOW'>
   path: string
   code: string

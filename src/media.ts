@@ -1,9 +1,14 @@
-import type { Asset, Decision } from './types.js'
-import { type Limits, only, positive, record, seconds } from './contracts.js'
+import type { Asset, Decision, Facts } from './types.js'
+import { type Limits, only, positive, present, record, seconds } from './contracts.js'
 
 const sha = (v: unknown) => typeof v === 'string' && /^[0-9a-f]{64}$/.test(v)
 const imageFormats = ['png_pipe', 'jpeg_pipe', 'webp_pipe']
-const videoFormats = ['mov', 'mp4', 'm4a', '3gp', '3g2', 'mj2', 'matroska', 'webm', 'avi', 'mpegts']
+const videoFormats = [['mov', 'mp4', 'm4a', '3gp', '3g2', 'mj2'], ['matroska', 'webm'], ['avi'], ['mpegts']]
+
+export function conflictingAssets(facts: Facts) {
+  const id = facts?.video?.sha256
+  return sha(id) && id === facts?.cover?.sha256
+}
 
 function covered(r: Asset['report']) {
   const inv = r.streamInventory,
@@ -45,12 +50,29 @@ function covered(r: Asset['report']) {
   )
 }
 
+// Inspection/v1 projections can omit metadata. When present, it must be
+// consistent with a successful FULL inspection before using its measurements.
+function contradiction(r: Asset['report']) {
+  if (r.inspector !== undefined && !present(r.inspector)) return 'inspector'
+  if (r.reason !== undefined && r.reason !== 'REQUEST_COVERED') return 'reason'
+  if (r.sampleMs !== undefined && r.sampleMs !== null) return 'sampleMs'
+  if (r.tools !== undefined && (!record(r.tools) || !present(r.tools.ffmpeg) || !present(r.tools.ffprobe)))
+    return 'tools'
+  return null
+}
+
 function matchesKind(name: 'video' | 'cover', r: Asset['report']) {
   const format = r.format
   if (typeof format !== 'string') return false
-  return name === 'video'
-    ? format.split(',').every((f) => videoFormats.includes(f))
-    : imageFormats.includes(format) && r.streamInventory.length === 1 && r.checkedStreams[0]?.frames === 1
+  if (name === 'cover')
+    return (
+      imageFormats.includes(format) && r.streamInventory.length === 1 && r.checkedStreams[0]?.frames === 1
+    )
+  const aliases = format.split(',')
+  return (
+    new Set(aliases).size === aliases.length &&
+    videoFormats.some((group) => aliases.every((f) => group.includes(f)))
+  )
 }
 
 export type Measurement = Decision['measurements'][number]
@@ -86,6 +108,19 @@ export function media(asset: Asset | undefined, name: 'video' | 'cover', rules: 
     unknown(name, 'INSUFFICIENT_COVERAGE')
     return
   }
+  const conflict = contradiction(r)
+  if (conflict) {
+    unknown(name + '.report.' + conflict, 'CONFLICTING_REPORT')
+    return
+  }
+  if (!matchesKind(name, r)) {
+    unknown(name, 'UNEXPECTED_MEDIA')
+    return
+  }
+  // Container duration does not depend on a selected stream.
+  const rule = name === 'video' ? rules.duration : undefined
+  if (rule?.durationBasis === 'CONTAINER')
+    checkDuration(rule, r.containerDuration, 'video.report.containerDuration', reporter)
   const inv = r.streamInventory
   const pos = inv.findIndex((s) => s.index === asset.primary && s.kind === 'video')
   const selected = inv[pos]
@@ -94,7 +129,6 @@ export function media(asset: Asset | undefined, name: 'video' | 'cover', rules: 
     return
   }
   if (inv.filter((s) => s.kind === 'video').length !== 1) unknown(name, 'EXTRA_VIDEO')
-  if (!matchesKind(name, r)) unknown(name, 'UNEXPECTED_MEDIA')
   const streamIndex = selected.index
   const prefix = name + '.report.streamInventory[' + pos + '].'
   const limits = name === 'cover' ? rules.cover : rules.dimensions
@@ -110,12 +144,19 @@ export function media(asset: Asset | undefined, name: 'video' | 'cover', rules: 
       else measure({ path, actual, limit, unit: 'px', basis, streamIndex }, actual > limit)
     }
   }
-  const rule = rules.duration
-  if (name !== 'video' || !rule) return
+  if (rule?.durationBasis === 'PRIMARY_VIDEO')
+    checkDuration(rule, selected.streamDuration, prefix + 'streamDuration', reporter, streamIndex)
+}
+
+function checkDuration(
+  rule: NonNullable<Limits['duration']>,
+  value: Asset['report']['containerDuration'],
+  path: string,
+  { unknown, measure }: Reporter,
+  streamIndex?: number
+) {
   const basis = rule.durationBasis
   const byStream = basis === 'PRIMARY_VIDEO'
-  const value = byStream ? selected.streamDuration : r.containerDuration
-  const path = byStream ? prefix + 'streamDuration' : 'video.report.containerDuration'
   const a = seconds(value),
     b = seconds(rule)
   if (
@@ -137,7 +178,7 @@ export function media(asset: Asset | undefined, name: 'video' | 'cover', rules: 
       limit: { ...rule },
       unit: rule.unit,
       basis,
-      ...(byStream ? { streamIndex } : {}),
+      ...(streamIndex !== undefined ? { streamIndex } : {}),
     },
     rule.inclusive ? delta > 0n : delta >= 0n
   )
