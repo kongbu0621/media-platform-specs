@@ -1,0 +1,111 @@
+export const actions = ['UPLOAD', 'SUBMIT', 'QUERY', 'SCHEDULE', 'COVER', 'VISIBILITY'] as const
+export type Action = (typeof actions)[number]
+export type Support = 'SUPPORTED' | 'UNSUPPORTED' | 'UNKNOWN'
+export type Result = 'ALLOW' | 'BLOCK' | 'UNRESOLVED'
+export interface Selector {
+  platform: string
+  entry: string
+  region: string
+  accountType: string
+  contentType: string
+}
+export interface Evidence {
+  revision: string
+  source: string
+  verifiedAt: number
+  expiresAt: number
+  revoked?: boolean
+  scope: Partial<Selector> & { stableAccountId?: string }
+  supports: Partial<Record<Action, Support>>
+}
+export interface Capabilities {
+  stableAccountId: string
+  adapter: Evidence
+  account: Evidence
+  requested: readonly Action[]
+  requireQuery?: boolean
+}
+export interface Fraction {
+  numerator: string
+  denominator: string
+  unit: 's' | 'ms'
+}
+export interface Profile {
+  schema: 'Profile/v1'
+  revision: string
+  selector: Selector
+  rules: Evidence
+  title?: { unit: 'CODE_POINTS' | 'UTF8_BYTES'; max: number; inclusive: boolean; required: boolean }
+  declarationRequired?: boolean
+  duration?: Fraction & { durationBasis: 'PRIMARY_VIDEO' | 'CONTAINER'; inclusive: boolean }
+  dimensions?: { basis: 'ENCODED' | 'DISPLAY'; maxWidth: number; maxHeight: number }
+  cover?: { maxWidth: number; maxHeight: number }
+}
+export interface Fields {
+  title?: string
+  description?: string
+  tags?: readonly string[]
+  declaration?: boolean
+  visibility?: string
+  scheduleAt?: number
+}
+export interface Asset {
+  sha256: string
+  byteLength: number
+  primary: number
+  report: {
+    schema: 'Inspection/v1'
+    inputSha256: string | null
+    byteLength: number | null
+    configDigest: string
+    toolchainDigest: string
+    inventoryComplete: boolean
+    status: string
+    mode: string
+    format: string | null
+    containerDuration: Fraction | null
+    streamInventory: readonly {
+      index: number
+      kind: string
+      attached: boolean
+      width: number | null
+      height: number | null
+      displayWidth: number | null
+      displayHeight: number | null
+      streamDuration: Fraction | null
+    }[]
+    checkedStreams: readonly {
+      index: number
+      mode: string
+      status: string
+      frames: number
+      reason: string
+      exitCode: number | null
+    }[]
+  }
+}
+export interface Facts {
+  video?: Asset
+  cover?: Asset
+}
+export interface Finding {
+  state: Exclude<Result, 'ALLOW'>
+  path: string
+  code: string
+  hint: string
+  actual?: unknown
+  limit?: unknown
+  unit?: string
+}
+export interface Decision {
+  schema: 'Decision/v1'
+  asOf: number
+  profileDigest: string
+  inputDigest: string
+  capabilityDigest: string
+  state: Result
+  actions: Partial<Record<Action, Result>>
+  window: { startsAt: number; expiresAt: number } | null
+  issues: Finding[]
+  measurements: { path: string; actual: unknown; limit: unknown; unit: string; basis?: string }[]
+}
