@@ -51,6 +51,10 @@ export interface Profile {
   dimensions?: { basis: 'ENCODED' | 'DISPLAY'; maxWidth: number; maxHeight: number }
   cover?: { maxWidth: number; maxHeight: number }
 }
+type Frozen<T> = { readonly [K in keyof T]: Frozen<T[K]> }
+/** Immutable registry result. Clone into a Profile to edit a new revision. */
+export type ResolvedProfile = Frozen<Profile>
+
 export interface Fields {
   title?: string
   description?: string

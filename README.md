@@ -8,7 +8,7 @@ P0a 预发布版已实现离线判定。内置两个虚构平台，不包含真�
 
 ## 本地验证
 
-使用 Node.js 24，在仓库根目录运行 `npm ci`、`npm test`、`npm pack`。严格编译输出 ESM 与类型声明。无运行时依赖。
+使用 Node.js 24，在仓库根目录运行 `npm ci`、`npm test`、`npm pack`。`npm test` 严格编译 ESM 与类型声明，检查包入口的类型并运行判定测试。无运行时依赖。
 
 ```js
 import {createRegistry, evaluate, exampleProfiles, exampleCapabilities} from './dist/index.js'
@@ -26,6 +26,20 @@ console.log(evaluate(profile, {}, {title: '北碚游'}, capabilities, now))
 
 规则绑定特定账号时，使用 `registry.resolve(selector, asOf, revision, stableAccountId)` 明确传入稳定账号标识。前三个参数的用法保持不变。未提供主体时不会自动选择某个账号。若通用规则与该账号的专属规则同时匹配，返回 `AMBIGUOUS`。调用 `evaluate` 时仍会核对实际主体和有效期。
 
+查找时，选择条件、修订和账号标识使用同一套普通 JSON 校验。含有未配对 UTF-16 代理码元的字符串会抛出 `TypeError`，调用方应停止预检。省略修订或账号标识的用法保持不变。
+
+`resolve` 成功后返回的 `profile` 在运行时和 TypeScript 类型中均为深层只读。要编辑下一版，请先复制成独立的 `Profile` 草稿。
+
+```ts
+import type { Profile, ResolvedProfile } from '@kongbu0621/media-platform-specs'
+
+function nextRevision(profile: ResolvedProfile, revision: string): Profile {
+  const draft: Profile = structuredClone(profile)
+  draft.revision = revision
+  return draft
+}
+```
+
 `facts.video` 和可选的 `facts.cover` 各包含 `{sha256, byteLength, primary, report}`。前三个值来自调用方选定的素材及流，`report` 是对应的 Inspection/v1。用真实检测结果替换空对象即可联调。首版只接受一条主画面及已完整检查的音轨，封面为单帧 PNG、JPEG 或 WebP。未识别的交付范围需要核对。
 
 时间参数用 UTC 毫秒。规则、适配器和账号分别提供证据，缺少必要证据时不放行。显式请求查询或设置 `requireQuery` 时才强制核对查询能力。所有输入为普通 JSON 数据，数值仅限安全整数，精确时长用十进制整数字符串表示分子和正分母。非 JSON 值、非法 Unicode 和丢失精度的数字会抛出类型错误，调用方须停止预检。结果仅解释本次输入。
@@ -35,7 +49,7 @@ console.log(evaluate(profile, {}, {title: '北碚游'}, capabilities, now))
 - `state` 是本次全部必要条件的结论。`actions` 分别说明各动作的结果。即使上传通过，必要的查询、封面或提交未通过，整份计划仍不能自动执行。
 - `evidence.rules / adapter / account` 记录各来源的摘要、失效原因和所需动作的有效支持情况。失效来源的旧结论按未知处理，其他有效来源的明确禁止仍能阻断。
 - `window` 使用左闭右开的时间区间。定时请求还须在 `scheduleAt` 之前发起。无效评估时刻返回 `asOf: null` 和 `window: null`，执行时应取当前时间重新评估。
-- `measurements` 和超限项保留测量口径。例如流编号 7 在清单中排第二，显示宽度路径为 `video.report.streamInventory[1].displayWidth`，同时记录 `streamIndex: 7`。修订素材或规则不会改写旧报告。
+- `measurements` 和超限项保留测量口径。例如流编号 7 在清单中排第二，显示宽度路径为 `video.report.streamInventory[1].displayWidth`，同时记录 `streamIndex: 7`。修订素材或规则不会改写旧报告。超限项与测量记录分别保存分数，修改其一不会改动另一项。
 
 调用方应提供非空、无重复的 `requested`。`requireQuery` 只能补充查询要求。写入计划带有封面、可见性或定时字段时，会自动核对对应能力。只读查询不检查投稿素材和稿件字段。规则库查找时检查完整配置，直接判定时按本次所需规则检查。输入为合法 JSON 但必要字段缺失或类型错误时，结果会标明原因。
 

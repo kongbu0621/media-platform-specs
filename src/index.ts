@@ -10,6 +10,7 @@ import type {
   Fields,
   Finding,
   Profile,
+  ResolvedProfile,
   Result,
   Selector,
 } from './types.js'
@@ -34,28 +35,31 @@ export * from './types.js'
 export { exampleProfiles, exampleCapabilities } from './samples.js'
 
 export function createRegistry(profiles: readonly Profile[]) {
-  const snapshots: readonly Profile[] = snapshot(Array.isArray(profiles) ? profiles : [])
+  const snapshots: readonly ResolvedProfile[] = snapshot(Array.isArray(profiles) ? profiles : [])
   return {
     resolve(selector: Selector, asOf: number, revision?: string, stableAccountId?: string) {
-      const choice = record(selector) ? snapshot(selector) : selector
+      if (!record(selector)) return { ok: false, reason: 'NO_MATCH' } as const
+      const query = snapshot({
+        selector,
+        ...(revision !== undefined ? { revision } : {}),
+        ...(stableAccountId !== undefined ? { stableAccountId } : {}),
+      })
+      const { selector: choice, revision: wanted, stableAccountId: subject } = query
       if (!selectorValid(choice)) return { ok: false, reason: 'NO_MATCH' } as const
-      if (stableAccountId !== undefined && !present(stableAccountId))
-        return { ok: false, reason: 'WRONG_ACCOUNT' } as const
+      if (subject !== undefined && !present(subject)) return { ok: false, reason: 'WRONG_ACCOUNT' } as const
       const matches = snapshots.filter(
         (p) =>
           record(p) &&
           record(p.selector) &&
           keys.every((k) => p.selector[k] === choice[k]) &&
-          (revision === undefined || revision === p.revision)
+          (wanted === undefined || wanted === p.revision)
       )
       if (!matches.length) return { ok: false, reason: 'NO_MATCH' } as const
       // Only an explicit, disjoint binding can eliminate a candidate.
       // Evidence dates cannot choose or roll back a revision.
       const applicable = matches.filter((p) => {
         const bound = p.rules?.scope?.stableAccountId
-        return (
-          stableAccountId === undefined || !present(bound) || bound === stableAccountId || !!profileError(p)
-        )
+        return subject === undefined || !present(bound) || bound === subject || !!profileError(p)
       })
       if (applicable.length !== 1)
         return { ok: false, reason: applicable.length ? 'AMBIGUOUS' : 'WRONG_ACCOUNT' } as const
@@ -63,7 +67,7 @@ export function createRegistry(profiles: readonly Profile[]) {
       const error =
         profileError(profile) ??
         parseLimits(profile, true).errors[0]?.[1] ??
-        sourceError(profile.rules, profile.selector, asOf, stableAccountId) ??
+        sourceError(profile.rules, profile.selector, asOf, subject) ??
         supportMapError(profile.rules.supports)
       return error ? ({ ok: false, reason: error } as const) : ({ ok: true, profile } as const)
     },
@@ -232,7 +236,7 @@ export function evaluate(
     )
     result[action] = combine(['ALLOW', ...applicable.map((i) => i.state)])
   }
-  return {
+  const decision: Decision = {
     schema: 'Decision/v1',
     asOf: validTime(asOf) ? asOf : null,
     profileDigest,
@@ -245,4 +249,8 @@ export function evaluate(
     issues,
     measurements,
   }
+  // Decision/v1 is a JSON value. Return the same independent occurrences
+  // of fractions and the same zero representation as a replay. Only the
+  // bounded decision is copied, never the full inspection or source records.
+  return JSON.parse(JSON.stringify(decision)) as Decision
 }

@@ -46,6 +46,6 @@ function freeze<T>(value: T): Readonly<T> {
 }
 
 export function snapshot<T>(value: T): Readonly<T> {
-  canonical(value)
-  return freeze(structuredClone(value))
+  // Materialize the very same JSON value that is hashed, including -0 as 0.
+  return freeze(JSON.parse(canonical(value)) as T)
 }
