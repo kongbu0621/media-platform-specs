@@ -1,4 +1,11 @@
-export const actions = ['UPLOAD', 'SUBMIT', 'QUERY', 'SCHEDULE', 'COVER', 'VISIBILITY'] as const
+export const actions = Object.freeze([
+  'UPLOAD',
+  'SUBMIT',
+  'QUERY',
+  'SCHEDULE',
+  'COVER',
+  'VISIBILITY',
+] as const)
 export type Action = (typeof actions)[number]
 export type Support = 'SUPPORTED' | 'UNSUPPORTED' | 'UNKNOWN'
 export type Result = 'ALLOW' | 'BLOCK' | 'UNRESOLVED'
@@ -29,6 +36,9 @@ export interface Fraction {
   numerator: string
   denominator: string
   unit: 's' | 'ms'
+}
+export interface MeasuredTime extends Fraction {
+  source?: 'duration_ts' | 'format.duration'
 }
 export interface Profile {
   schema: 'Profile/v1'
@@ -63,7 +73,7 @@ export interface Asset {
     status: string
     mode: string
     format: string | null
-    containerDuration: Fraction | null
+    containerDuration: MeasuredTime | null
     streamInventory: readonly {
       index: number
       kind: string
@@ -72,7 +82,7 @@ export interface Asset {
       height: number | null
       displayWidth: number | null
       displayHeight: number | null
-      streamDuration: Fraction | null
+      streamDuration: MeasuredTime | null
     }[]
     checkedStreams: readonly {
       index: number
@@ -96,16 +106,33 @@ export interface Finding {
   actual?: unknown
   limit?: unknown
   unit?: string
+  basis?: string
+  streamIndex?: number
+}
+
+export interface EvidenceSummary {
+  digest: string | null
+  reason: string | null
+  supports: Partial<Record<Action, Support>>
 }
 export interface Decision {
   schema: 'Decision/v1'
-  asOf: number
+  /** Null only when the evaluation time itself is invalid. */
+  asOf: number | null
   profileDigest: string
   inputDigest: string
   capabilityDigest: string
   state: Result
   actions: Partial<Record<Action, Result>>
   window: { startsAt: number; expiresAt: number } | null
+  evidence: Record<'rules' | 'adapter' | 'account', EvidenceSummary>
   issues: Finding[]
-  measurements: { path: string; actual: unknown; limit: unknown; unit: string; basis?: string }[]
+  measurements: {
+    path: string
+    actual: unknown
+    limit: unknown
+    unit: string
+    basis?: string
+    streamIndex?: number
+  }[]
 }
