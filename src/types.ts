@@ -87,6 +87,7 @@ export interface Asset {
       rotation?: number | null
       pixelAspect?: string | null
       timeBase?: string | null
+      declaredFrames?: string | null
       displayWidth: number | null
       displayHeight: number | null
       streamDuration: MeasuredTime | null
@@ -98,6 +99,8 @@ export interface Asset {
       frames: number
       reason: string
       exitCode: number | null
+      /** Decoded ticks in the output clock, independent of the stream's time base. */
+      range?: { start: string; end: string; timeBase: string } | null
     }[]
   }
 }

@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import { isProxy } from 'node:util/types'
 
 // Only plain JSON data can be replayed. Do not read a getter here and then
 // evaluate a different value, or drop hidden properties from the digest.
@@ -7,6 +8,7 @@ function canonical(x: unknown, ancestors = new Set<object>()): string {
   if (typeof x === 'number' && !Number.isSafeInteger(x)) throw TypeError('UNSAFE_NUMBER')
   if (x === null || ['boolean', 'string', 'number'].includes(typeof x)) return JSON.stringify(x)
   if (typeof x !== 'object') throw TypeError('NON_JSON_VALUE')
+  if (isProxy(x)) throw TypeError('JSON_DATA_REQUIRED')
   const array = Array.isArray(x)
   if (Object.getPrototypeOf(x) !== (array ? Array.prototype : Object.prototype))
     throw TypeError('JSON_OBJECT_REQUIRED')

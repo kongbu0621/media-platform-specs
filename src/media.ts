@@ -10,7 +10,27 @@ export function conflictingAssets(facts: Facts) {
   return sha(id) && id === facts?.cover?.sha256
 }
 
-function covered(r: Asset['report']) {
+type Decode = Asset['report']['checkedStreams'][number]
+
+function validRange(range: Decode['range']) {
+  if (range === undefined) return true // Older projections omit this field.
+  return (
+    range !== null &&
+    record(range) &&
+    typeof range.start === 'string' &&
+    /^-?\d{1,64}$/.test(range.start) &&
+    typeof range.end === 'string' &&
+    /^-?\d{1,64}$/.test(range.end) &&
+    typeof range.timeBase === 'string' &&
+    /^[1-9]\d*\/[1-9]\d*$/.test(range.timeBase) &&
+    BigInt(range.start) <= BigInt(range.end)
+  )
+}
+
+const incomplete = { code: 'INSUFFICIENT_COVERAGE', path: '' }
+const disputed = (key: string) => ({ code: 'CONFLICTING_REPORT', path: '.report.' + key })
+
+function coverageIssue(r: Asset['report']) {
   const inv = r.streamInventory,
     rows = r.checkedStreams
   if (
@@ -22,9 +42,9 @@ function covered(r: Asset['report']) {
     !inv.length ||
     inv.length !== rows.length
   )
-    return false
-  const indexes = new Set<number>()
-  for (const row of inv) {
+    return incomplete
+  const indexes = new Map<number, number>()
+  for (const [pos, row] of inv.entries()) {
     if (
       !record(row) ||
       !Number.isSafeInteger(row.index) ||
@@ -33,21 +53,37 @@ function covered(r: Asset['report']) {
       !['video', 'audio'].includes(row.kind) ||
       row.attached !== false
     )
-      return false
-    indexes.add(row.index)
+      return incomplete
+    indexes.set(row.index, pos)
   }
-  // This is a one-to-one correspondence. Neither record order nor default flags
-  // have to match, but two checks for a single stream cannot cover its sibling.
-  return rows.every(
-    (c) =>
-      record(c) &&
-      indexes.delete(c.index) &&
-      c.status === 'COMPLETE' &&
-      c.mode === 'FULL' &&
-      c.reason === 'EOF' &&
-      c.exitCode === 0 &&
-      positive(c.frames)
-  )
+  // Match by stream ID exactly once. Paths use each array's own positions.
+  for (const [i, c] of rows.entries()) {
+    if (
+      !record(c) ||
+      c.status !== 'COMPLETE' ||
+      c.mode !== 'FULL' ||
+      c.reason !== 'EOF' ||
+      c.exitCode !== 0 ||
+      !positive(c.frames)
+    )
+      return incomplete
+    const pos = indexes.get(c.index)
+    if (pos === undefined) return incomplete
+    indexes.delete(c.index)
+    const { kind, declaredFrames } = inv[pos]!
+    // Inspection/v1 uses a lower bound on video frames. Audio packets are
+    // not decoded frames. The decoder clock is independent of the input clock.
+    if (
+      declaredFrames != null &&
+      (typeof declaredFrames !== 'string' ||
+        !/^\d{1,30}$/.test(declaredFrames) ||
+        (kind === 'video' && BigInt(declaredFrames) > BigInt(c.frames)))
+    )
+      return disputed('streamInventory[' + pos + '].declaredFrames')
+    if (!validRange(c.range)) return disputed('checkedStreams[' + i + '].range')
+  }
+  const conflict = contradiction(r)
+  return conflict ? disputed(conflict) : null
 }
 
 // Inspection/v1 projections can omit metadata. When present, it must be
@@ -80,7 +116,13 @@ type Stream = Asset['report']['streamInventory'][number]
 // Check the inspector's stated transform without deriving a replacement value.
 function displayConflict(s: Stream, key: 'displayWidth' | 'displayHeight') {
   if (s.pixelAspect !== undefined && s.pixelAspect !== '1:1') return 'pixelAspect'
-  if (s.rotation === undefined) return null
+  if (s.rotation === undefined) {
+    // A projection can omit the angle. A quarter turn can only preserve or
+    // swap the two known axes. Never choose an angle or fill a missing value.
+    if (!positive(s.width) || !positive(s.height)) return null
+    if (s[key] !== s.width && s[key] !== s.height) return key
+    return s.width !== s.height && s.displayWidth === s.displayHeight ? key : null
+  }
   if (s.rotation === null || ![0, 90, 180, 270].includes(s.rotation)) return 'rotation'
   const swap = s.rotation === 90 || s.rotation === 270
   const encoded = (key === 'displayWidth') !== swap ? s.width : s.height
@@ -122,13 +164,9 @@ export function media(asset: Asset | undefined, name: 'video' | 'cover', rules: 
     block(name, 'DAMAGED', '请更换损坏的素材')
     return
   }
-  if (!asset.byteLength || !covered(r)) {
-    unknown(name, 'INSUFFICIENT_COVERAGE')
-    return
-  }
-  const conflict = contradiction(r)
-  if (conflict) {
-    unknown(name + '.report.' + conflict, 'CONFLICTING_REPORT')
+  const issue = asset.byteLength ? coverageIssue(r) : incomplete
+  if (issue) {
+    unknown(name + issue.path, issue.code)
     return
   }
   if (!matchesKind(name, r)) {
