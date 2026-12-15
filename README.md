@@ -24,6 +24,8 @@ const capabilities = exampleCapabilities(profile, 'test-1')
 console.log(evaluate(profile, {}, {title: '北碚游'}, capabilities, now))
 ```
 
+规则绑定特定账号时，使用 `registry.resolve(selector, asOf, revision, stableAccountId)` 明确传入稳定账号标识。前三个参数的用法保持不变。未提供主体时不会自动选择某个账号。若通用规则与该账号的专属规则同时匹配，返回 `AMBIGUOUS`。调用 `evaluate` 时仍会核对实际主体和有效期。
+
 `facts.video` 和可选的 `facts.cover` 各包含 `{sha256, byteLength, primary, report}`。前三个值来自调用方选定的素材及流，`report` 是对应的 Inspection/v1。用真实检测结果替换空对象即可联调。首版只接受一条主画面及已完整检查的音轨，封面为单帧 PNG、JPEG 或 WebP。未识别的交付范围需要核对。
 
 时间参数用 UTC 毫秒。规则、适配器和账号分别提供证据，缺少必要证据时不放行。显式请求查询或设置 `requireQuery` 时才强制核对查询能力。所有输入为普通 JSON 数据，数值仅限安全整数，精确时长用十进制整数字符串表示分子和正分母。非 JSON 值、非法 Unicode 和丢失精度的数字会抛出类型错误，调用方须停止预检。结果仅解释本次输入。
@@ -37,10 +39,13 @@ console.log(evaluate(profile, {}, {title: '北碚游'}, capabilities, now))
 
 调用方应提供非空、无重复的 `requested`。`requireQuery` 只能补充查询要求。写入计划带有封面、可见性或定时字段时，会自动核对对应能力。只读查询不检查投稿素材和稿件字段。规则库查找时检查完整配置，直接判定时按本次所需规则检查。输入为合法 JSON 但必要字段缺失或类型错误时，结果会标明原因。
 
+规则不完整时，仍会报告已能独立确认的问题。例如画面宽度超过明确上限，同时缺少高度上限，结果为 `BLOCK`。修正宽度后，仍须补齐高度上限，才能通过预检。规则失效或解释器版本未知时，不使用其中的限制。
+
 ### 联调注意事项
 
 - 请先检查 `state`。`issues[].scope` 取 `ALL`、`WRITES` 或具体动作名，分别影响全部动作、全部写入或该动作。例如仅封面超限时，`actions.UPLOAD` 可以通过，`actions.COVER` 和整份计划都为 `BLOCK`。单项通过不能授权执行。
 - 视频和单帧封面应各自提供独立的文件摘要。报告中的检测器版本、工具记录、结束原因和抽样区间如有提供，须与完整检测相符。发生矛盾时请重新检测对应素材。
+- 使用显示尺寸或主画面时长时，检测报告若提供 `rotation`、`pixelAspect` 或 `timeBase`，会校验所需测量与相应元数据是否一致。缺失的测量不会由预检补算。
 - 规则、选择条件和判定输入须可按普通 JSON 读回。请使用可枚举的数据字段和连续数组。隐藏字段、取值器、符号键、稀疏数组、数组附加属性与循环引用会触发 `TypeError`。
 
 ## 职责范围

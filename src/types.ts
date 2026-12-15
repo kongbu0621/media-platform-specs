@@ -84,6 +84,9 @@ export interface Asset {
       attached: boolean
       width: number | null
       height: number | null
+      rotation?: number | null
+      pixelAspect?: string | null
+      timeBase?: string | null
       displayWidth: number | null
       displayHeight: number | null
       streamDuration: MeasuredTime | null

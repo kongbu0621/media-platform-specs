@@ -75,6 +75,24 @@ function matchesKind(name: 'video' | 'cover', r: Asset['report']) {
   )
 }
 
+type Stream = Asset['report']['streamInventory'][number]
+
+// Check the inspector's stated transform without deriving a replacement value.
+function displayConflict(s: Stream, key: 'displayWidth' | 'displayHeight') {
+  if (s.pixelAspect !== undefined && s.pixelAspect !== '1:1') return 'pixelAspect'
+  if (s.rotation === undefined) return null
+  if (s.rotation === null || ![0, 90, 180, 270].includes(s.rotation)) return 'rotation'
+  const swap = s.rotation === 90 || s.rotation === 270
+  const encoded = (key === 'displayWidth') !== swap ? s.width : s.height
+  return s[key] === encoded ? null : key
+}
+
+function wholeTicks(seconds: { n: bigint; d: bigint }, base: string | null) {
+  const pair = typeof base === 'string' && /^([1-9]\d{0,15})\/([1-9]\d{0,15})$/.exec(base)
+  if (!pair) return false
+  return (seconds.n * BigInt(pair[2]!)) % (seconds.d * BigInt(pair[1]!)) === 0n
+}
+
 export type Measurement = Decision['measurements'][number]
 export interface Reporter {
   unknown: (path: string, code: string) => void
@@ -138,14 +156,22 @@ export function media(asset: Asset | undefined, name: 'video' | 'cover', rules: 
       basis === 'DISPLAY' ? (['displayWidth', 'displayHeight'] as const) : (['width', 'height'] as const)
     for (const key of fields) {
       const limit = key === 'width' || key === 'displayWidth' ? limits.maxWidth : limits.maxHeight
+      if (limit === undefined) continue
       const actual = selected[key],
         path = prefix + key
       if (!positive(actual)) unknown(path, 'DIMENSION_UNKNOWN')
-      else measure({ path, actual, limit, unit: 'px', basis, streamIndex }, actual > limit)
+      else {
+        const reason =
+          key === 'displayWidth' || key === 'displayHeight' ? displayConflict(selected, key) : null
+        if (reason) {
+          unknown(prefix + reason, 'CONFLICTING_REPORT')
+          if (reason === 'rotation' || reason === 'pixelAspect') break
+        } else measure({ path, actual, limit, unit: 'px', basis, streamIndex }, actual > limit)
+      }
     }
   }
   if (rule?.durationBasis === 'PRIMARY_VIDEO')
-    checkDuration(rule, selected.streamDuration, prefix + 'streamDuration', reporter, streamIndex)
+    checkDuration(rule, selected.streamDuration, prefix + 'streamDuration', reporter, selected)
 }
 
 function checkDuration(
@@ -153,7 +179,7 @@ function checkDuration(
   value: Asset['report']['containerDuration'],
   path: string,
   { unknown, measure }: Reporter,
-  streamIndex?: number
+  stream?: Stream
 ) {
   const basis = rule.durationBasis
   const byStream = basis === 'PRIMARY_VIDEO'
@@ -169,6 +195,10 @@ function checkDuration(
     unknown(path, 'DURATION_UNKNOWN')
     return
   }
+  if (stream && stream.timeBase !== undefined && !wholeTicks(a, stream.timeBase)) {
+    unknown(path, 'CONFLICTING_REPORT')
+    return
+  }
   // Retain both original units. Convert to seconds only for exact comparison.
   const delta = a.n * b.d - b.n * a.d
   measure(
@@ -178,7 +208,7 @@ function checkDuration(
       limit: { ...rule },
       unit: rule.unit,
       basis,
-      ...(streamIndex !== undefined ? { streamIndex } : {}),
+      ...(stream ? { streamIndex: stream.index } : {}),
     },
     rule.inclusive ? delta > 0n : delta >= 0n
   )

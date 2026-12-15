@@ -22,9 +22,15 @@ export function seconds(f: Fraction | null | undefined) {
 }
 export const positive = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v > 0
 
-export function profileError(p: Profile) {
+export function profileIdentityError(p: Profile) {
   if (!record(p) || p.schema !== 'Profile/v1' || !present(p.revision)) return 'BAD_VERSION'
   if (!selectorValid(p.selector)) return 'BAD_SELECTOR'
+  return null
+}
+
+export function profileError(p: Profile) {
+  const error = profileIdentityError(p)
+  if (error) return error
   if (
     !only(p, [
       'schema',
@@ -42,47 +48,71 @@ export function profileError(p: Profile) {
   return null
 }
 
-// Use the same rule vocabulary at lookup and evaluation. Resolve checks the
-// complete profile. Evaluation checks only the fields used by this operation.
-export type Limits = Pick<Profile, 'title' | 'duration' | 'dimensions' | 'cover' | 'declarationRequired'>
-export function ruleErrors(p: Profile, usesCover: boolean) {
+// A missing limit stops approval without erasing independent, usable limits.
+// Registry lookup requires no errors. Direct evaluation reports all of them.
+type Bounds = Partial<NonNullable<Profile['cover']>>
+export interface Limits extends Pick<Profile, 'duration' | 'declarationRequired'> {
+  titleRequired?: boolean
+  title?: Omit<NonNullable<Profile['title']>, 'required'>
+  dimensions?: Bounds & Pick<NonNullable<Profile['dimensions']>, 'basis'>
+  cover?: Bounds
+}
+
+export function parseLimits(p: Profile, usesCover: boolean) {
   const errors: [keyof Limits, string][] = []
+  const limits: Limits = {}
   const { title, duration, dimensions, cover, declarationRequired } = p
-  if (
-    title !== undefined &&
-    (!only(title, ['required', 'max', 'inclusive', 'unit']) ||
-      typeof title.required !== 'boolean' ||
-      typeof title.inclusive !== 'boolean' ||
-      !Number.isSafeInteger(title.max) ||
-      title.max < 0 ||
-      !['UTF8_BYTES', 'CODE_POINTS'].includes(title.unit))
-  )
-    errors.push(['title', 'UNKNOWN_METRIC'])
-  if (declarationRequired !== undefined && typeof declarationRequired !== 'boolean')
-    errors.push(['declarationRequired', 'UNKNOWN_RULE'])
-  if (
-    duration !== undefined &&
-    (!only(duration, ['numerator', 'denominator', 'unit', 'durationBasis', 'inclusive']) ||
+  if (title !== undefined) {
+    if (!record(title)) errors.push(['title', 'UNKNOWN_METRIC'])
+    else {
+      if (!only(title, ['required', 'max', 'inclusive', 'unit'])) errors.push(['title', 'UNKNOWN_RULE'])
+      const { required, max, inclusive, unit } = title
+      if (typeof required === 'boolean') limits.titleRequired = required
+      else errors.push(['title', 'UNKNOWN_REQUIREMENT'])
+      if (
+        typeof inclusive === 'boolean' &&
+        Number.isSafeInteger(max) &&
+        max >= 0 &&
+        ['UTF8_BYTES', 'CODE_POINTS'].includes(unit)
+      )
+        limits.title = { max, inclusive, unit }
+      else errors.push(['title', 'UNKNOWN_METRIC'])
+    }
+  }
+  if (declarationRequired !== undefined) {
+    if (typeof declarationRequired === 'boolean') limits.declarationRequired = declarationRequired
+    else errors.push(['declarationRequired', 'UNKNOWN_RULE'])
+  }
+  if (duration !== undefined) {
+    if (
+      !only(duration, ['numerator', 'denominator', 'unit', 'durationBasis', 'inclusive']) ||
       !seconds(duration) ||
       typeof duration.inclusive !== 'boolean' ||
-      !['PRIMARY_VIDEO', 'CONTAINER'].includes(duration.durationBasis))
-  )
-    errors.push(['duration', 'DURATION_UNKNOWN'])
-  if (
-    dimensions !== undefined &&
-    (!only(dimensions, ['basis', 'maxWidth', 'maxHeight']) ||
-      !['DISPLAY', 'ENCODED'].includes(dimensions.basis) ||
-      !positive(dimensions.maxWidth) ||
-      !positive(dimensions.maxHeight))
-  )
-    errors.push(['dimensions', 'DIMENSION_UNKNOWN'])
-  if (
-    usesCover &&
-    cover !== undefined &&
-    (!only(cover, ['maxWidth', 'maxHeight']) || !positive(cover.maxWidth) || !positive(cover.maxHeight))
-  )
-    errors.push(['cover', 'DIMENSION_UNKNOWN'])
-  return errors
+      !['PRIMARY_VIDEO', 'CONTAINER'].includes(duration.durationBasis)
+    )
+      errors.push(['duration', 'DURATION_UNKNOWN'])
+    else limits.duration = duration
+  }
+  function bounds(key: 'dimensions' | 'cover', raw: NonNullable<Profile['cover']>) {
+    const result: Bounds = {}
+    const expected = key === 'dimensions' ? ['maxWidth', 'maxHeight', 'basis'] : ['maxWidth', 'maxHeight']
+    if (!only(raw, expected)) errors.push([key, 'UNKNOWN_RULE'])
+    if (positive(raw.maxWidth)) result.maxWidth = raw.maxWidth
+    if (positive(raw.maxHeight)) result.maxHeight = raw.maxHeight
+    if (result.maxWidth === undefined || result.maxHeight === undefined)
+      errors.push([key, 'DIMENSION_UNKNOWN'])
+    return result
+  }
+  if (dimensions !== undefined) {
+    if (!record(dimensions) || !['DISPLAY', 'ENCODED'].includes(dimensions.basis))
+      errors.push(['dimensions', 'DIMENSION_UNKNOWN'])
+    else limits.dimensions = { basis: dimensions.basis, ...bounds('dimensions', dimensions) }
+  }
+  if (usesCover && cover !== undefined) {
+    if (!record(cover)) errors.push(['cover', 'DIMENSION_UNKNOWN'])
+    else limits.cover = bounds('cover', cover)
+  }
+  return { limits, errors }
 }
 
 export function evidenceError(e: Evidence, selector: Selector, now: number, id?: string, account = false) {

@@ -20,8 +20,9 @@ import {
   only,
   present,
   profileError,
+  profileIdentityError,
   record,
-  ruleErrors,
+  parseLimits,
   selectorValid,
   validTime,
 } from './contracts.js'
@@ -33,9 +34,11 @@ export { exampleProfiles, exampleCapabilities } from './samples.js'
 export function createRegistry(profiles: readonly Profile[]) {
   const snapshots: readonly Profile[] = snapshot(Array.isArray(profiles) ? profiles : [])
   return {
-    resolve(selector: Selector, asOf: number, revision?: string) {
+    resolve(selector: Selector, asOf: number, revision?: string, stableAccountId?: string) {
       const choice = record(selector) ? snapshot(selector) : selector
       if (!selectorValid(choice)) return { ok: false, reason: 'NO_MATCH' } as const
+      if (stableAccountId !== undefined && !present(stableAccountId))
+        return { ok: false, reason: 'WRONG_ACCOUNT' } as const
       const matches = snapshots.filter(
         (p) =>
           record(p) &&
@@ -43,13 +46,22 @@ export function createRegistry(profiles: readonly Profile[]) {
           keys.every((k) => p.selector[k] === choice[k]) &&
           (revision === undefined || revision === p.revision)
       )
-      if (matches.length !== 1)
-        return { ok: false, reason: matches.length ? 'AMBIGUOUS' : 'NO_MATCH' } as const
-      const profile = matches[0]!
+      if (!matches.length) return { ok: false, reason: 'NO_MATCH' } as const
+      // Only an explicit, disjoint binding can eliminate a candidate.
+      // Evidence dates cannot choose or roll back a revision.
+      const applicable = matches.filter((p) => {
+        const bound = p.rules?.scope?.stableAccountId
+        return (
+          stableAccountId === undefined || !present(bound) || bound === stableAccountId || !!profileError(p)
+        )
+      })
+      if (applicable.length !== 1)
+        return { ok: false, reason: applicable.length ? 'AMBIGUOUS' : 'WRONG_ACCOUNT' } as const
+      const profile = applicable[0]!
       const error =
         profileError(profile) ??
-        ruleErrors(profile, true)[0]?.[1] ??
-        evidenceError(profile.rules, profile.selector, asOf)
+        parseLimits(profile, true).errors[0]?.[1] ??
+        evidenceError(profile.rules, profile.selector, asOf, stableAccountId)
       return error ? ({ ok: false, reason: error } as const) : ({ ok: true, profile } as const)
     },
   }
@@ -78,15 +90,13 @@ function checkFields(fields: Fields, p: Limits, { block, unknown, measure }: Rep
     unknown('tags', 'BAD_VALUE')
   const { title } = fields
   if (title !== undefined && typeof title !== 'string') unknown('title', 'BAD_VALUE')
+  else if (title === undefined) {
+    if (p.titleRequired) block('title', 'MISSING', '请填写标题')
+  } else if (p.titleRequired && !title.length) block('title', 'EMPTY', '请填写标题')
   else if (p.title) {
-    const { unit, max, inclusive, required: mandatory } = p.title
-    if (title === undefined) {
-      if (mandatory) block('title', 'MISSING', '请填写标题')
-    } else if (mandatory && !title.length) block('title', 'EMPTY', '请填写标题')
-    else {
-      const count = unit === 'CODE_POINTS' ? [...title].length : Buffer.byteLength(title)
-      measure({ path: 'title', actual: count, limit: max, unit }, inclusive ? count > max : count >= max)
-    }
+    const { unit, max, inclusive } = p.title
+    const count = unit === 'CODE_POINTS' ? [...title].length : Buffer.byteLength(title)
+    measure({ path: 'title', actual: count, limit: max, unit }, inclusive ? count > max : count >= max)
   }
   if (fields.declaration !== undefined && typeof fields.declaration !== 'boolean')
     unknown('declaration', 'BAD_VALUE')
@@ -129,8 +139,10 @@ export function evaluate(
   const list = Array.isArray(cap?.requested) ? cap.requested : []
   const required = new Set<Action>(list.filter((a) => actions.includes(a)))
   if (!list.length || required.size !== list.length) unknown('requested', 'INVALID_ACTION')
-  if (cap?.requireQuery === true) required.add('QUERY')
-  else if (cap?.requireQuery !== undefined && cap.requireQuery !== false) unknown('requireQuery', 'BAD_VALUE')
+  if (cap?.requireQuery === true) {
+    if (required.size) required.add('QUERY')
+  } else if (cap?.requireQuery !== undefined && cap.requireQuery !== false)
+    unknown('requireQuery', 'BAD_VALUE')
 
   const writes = [...required].some((a) => a !== 'QUERY')
   if (writes && facts?.cover !== undefined) required.add('COVER')
@@ -139,7 +151,8 @@ export function evaluate(
 
   function summarize(e: Evidence, role: keyof Decision['evidence']): EvidenceSummary {
     const reason =
-      (role === 'rules' ? error : null) ??
+      // An extra constraint prevents approval but leaves v1 evidence intact.
+      (role === 'rules' ? profileIdentityError(p) : null) ??
       evidenceError(e, p?.selector, asOf, cap?.stableAccountId, role === 'account')
     const supports: EvidenceSummary['supports'] = {}
     for (const action of required) {
@@ -155,12 +168,13 @@ export function evaluate(
   }
   const roles = ['rules', 'adapter', 'account'] as const
   const sources = [p?.rules, cap?.adapter, cap?.account]
-  let window = roles.some((role) => evidence[role].reason !== null)
-    ? null
-    : {
-        startsAt: Math.max(...sources.map((e) => e.verifiedAt)),
-        expiresAt: Math.min(...sources.map((e) => e.expiresAt)),
-      }
+  let window =
+    !required.size || roles.some((role) => evidence[role].reason !== null)
+      ? null
+      : {
+          startsAt: Math.max(...sources.map((e) => e.verifiedAt)),
+          expiresAt: Math.min(...sources.map((e) => e.expiresAt)),
+        }
 
   if (writes) {
     const shared = report('WRITES')
@@ -170,13 +184,12 @@ export function evaluate(
     if (conflict) shared.unknown('cover.sha256', 'CONFLICTING_ASSETS')
     // Invalidated platform evidence cannot impose its old limits. Independent
     // facts (e.g. a damaged video) and valid prohibitions still count.
-    const rules: Limits = evidence.rules.reason ? {} : { ...p }
-    if (!evidence.rules.reason) {
-      for (const [key, code] of ruleErrors(p, required.has('COVER'))) {
-        const destination = key === 'cover' ? cover : shared
-        destination.unknown(key, code)
-        delete rules[key]
-      }
+    const { limits: rules, errors } = evidence.rules.reason
+      ? { limits: {}, errors: [] }
+      : parseLimits(p, required.has('COVER'))
+    for (const [key, code] of errors) {
+      const destination = key === 'cover' ? cover : shared
+      destination.unknown(key, code)
     }
     const mediaRules = conflict ? {} : rules
     media(facts?.video, 'video', mediaRules, shared)
