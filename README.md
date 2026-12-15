@@ -4,7 +4,68 @@
 
 根据平台入口、账号类别、地区和内容类型选取适用规则，用同一份媒体事实和文案判断能否执行，指出具体字段、计量单位、限制和依据。
 
-当前版本为 v0.1 设计草案，尚未交付可运行的软件。
+P0a 预发布版已实现离线判定。内置两个虚构平台，不包含真实平台限额、账号或外发能力。
+
+## 本地验证
+
+使用 Node.js 24，在仓库根目录运行 `npm ci`、`npm test`、`npm pack`。`npm test` 严格编译 ESM 与类型声明，检查包入口的类型并运行判定测试。无运行时依赖。
+
+```js
+import {createRegistry, evaluate, exampleProfiles, exampleCapabilities} from './dist/index.js'
+
+const profiles = exampleProfiles()
+const registry = createRegistry(profiles)
+const now = Date.now()
+const selection = registry.resolve(profiles[0].selector, now, 'r1')
+if (!selection.ok) throw Error(selection.reason)
+const profile = selection.profile
+const capabilities = exampleCapabilities(profile, 'test-1')
+// 尚未提供视频。标题有测量结果，整份预检保持未确定。
+console.log(evaluate(profile, {}, {title: '北碚游'}, capabilities, now))
+```
+
+规则绑定特定账号时，使用 `registry.resolve(selector, asOf, revision, stableAccountId)` 明确传入稳定账号标识。前三个参数的用法保持不变。未提供主体时不会自动选择某个账号。若通用规则与该账号的专属规则同时匹配，返回 `AMBIGUOUS`。调用 `evaluate` 时仍会核对实际主体和有效期。
+
+查找时，选择条件、修订和账号标识使用同一套普通 JSON 校验。含有未配对 UTF-16 代理码元的字符串会抛出 `TypeError`，调用方应停止预检。省略修订或账号标识的用法保持不变。
+
+`resolve` 成功后返回的 `profile` 在运行时和 TypeScript 类型中均为深层只读。要编辑下一版，请先复制成独立的 `Profile` 草稿。
+
+```ts
+import type { Profile, ResolvedProfile } from '@kongbu0621/media-platform-specs'
+
+function nextRevision(profile: ResolvedProfile, revision: string): Profile {
+  const draft: Profile = structuredClone(profile)
+  draft.revision = revision
+  return draft
+}
+```
+
+`facts.video` 和可选的 `facts.cover` 各包含 `{sha256, byteLength, primary, report}`。前三个值来自调用方选定的素材及流，`report` 是对应的 Inspection/v1。用真实检测结果替换空对象即可联调。首版只接受一条主画面及已完整检查的音轨，封面为单帧 PNG、JPEG 或 WebP。未识别的交付范围需要核对。
+
+时间参数用 UTC 毫秒。规则、适配器和账号分别提供证据，缺少必要证据时不放行。显式请求查询或设置 `requireQuery` 时才强制核对查询能力。所有输入为普通 JSON 数据，数值仅限安全整数，精确时长用十进制整数字符串表示分子和正分母。非 JSON 值、非法 Unicode 和丢失精度的数字会抛出类型错误，调用方须停止预检。结果仅解释本次输入。
+
+## 如何读预检结果
+
+- `state` 是本次全部必要条件的结论。`actions` 分别说明各动作的结果。即使上传通过，必要的查询、封面或提交未通过，整份计划仍不能自动执行。
+- `evidence.rules / adapter / account` 记录各来源的摘要、失效原因和所需动作的有效支持情况。失效来源的旧结论按未知处理，其他有效来源的明确禁止仍能阻断。
+- `window` 使用左闭右开的时间区间。定时请求还须在 `scheduleAt` 之前发起。无效评估时刻返回 `asOf: null` 和 `window: null`，执行时应取当前时间重新评估。
+- `measurements` 和超限项保留测量口径。例如流编号 7 在清单中排第二，显示宽度路径为 `video.report.streamInventory[1].displayWidth`，同时记录 `streamIndex: 7`。修订素材或规则不会改写旧报告。超限项与测量记录分别保存分数，修改其一不会改动另一项。
+
+调用方应提供非空、无重复的 `requested`。`requireQuery` 只能补充查询要求。写入计划带有封面、可见性或定时字段时，会自动核对对应能力。只读查询不检查投稿素材和稿件字段。规则库查找时检查完整配置，直接判定时按本次所需规则检查。输入为合法 JSON 但必要字段缺失或类型错误时，结果会标明原因。
+
+规则库会检查 `rules.supports` 中声明的全部动作和状态。动作表可以只列出部分动作。拼错动作名或填写非法状态时，查找返回 `INVALID_SUPPORT`。直接预检只读取计划所需的动作，区分非法状态（`INVALID_SUPPORT`）与未声明或显式未知（`NO_EVIDENCE`）。二者都不能证明该动作可用。
+
+整张动作表缺失或类型错误时，不能放行，也没有可用时间窗口。若规则版本、来源、适用范围和时效仍有效，已确认的标题、声明、尺寸或时长限制继续生效。
+
+规则不完整时，仍会报告已能独立确认的问题。例如画面宽度超过明确上限，同时缺少高度上限，结果为 `BLOCK`。修正宽度后，仍须补齐高度上限，才能通过预检。规则失效或解释器版本未知时，不使用其中的限制。
+
+### 联调注意事项
+
+- 请先检查 `state`。`issues[].scope` 取 `ALL`、`WRITES` 或具体动作名，分别影响全部动作、全部写入或该动作。例如仅封面超限时，`actions.UPLOAD` 可以通过，`actions.COVER` 和整份计划都为 `BLOCK`。单项通过不能授权执行。
+- 视频和单帧封面应各自提供独立的文件摘要。报告中的检测器版本、工具记录、结束原因和抽样区间如有提供，须与完整检测相符。发生矛盾时请重新检测对应素材。
+- 完整解码报告若提供帧数和解码区间，预检会按流编号核对。视频解码帧数少于声明值、区间倒置、时间基无效，或明确给出 `range: null` 时，该素材的完整性未确定。视频问题影响全部写入，封面问题仅影响 `COVER`。只读查询不依赖媒体检查。没有封面时请省略 `cover` 字段，传入 `null` 或 `false` 会被视为提供了无效封面。
+- 使用显示尺寸或主画面时长时，检测报告若提供 `rotation`、`pixelAspect` 或 `timeBase`，会校验所需测量与相应元数据是否一致。即使省略角度，每个用于判定的显示尺寸也须能与已知的编码轴对应。缺失的测量不会由预检补算。
+- 规则、选择条件和判定输入须可按普通 JSON 读回。请使用可枚举的数据字段和连续数组。JavaScript 代理对象（`Proxy`）、隐藏字段、取值器、符号键、稀疏数组、数组附加属性与循环引用会触发 `TypeError`。请先把界面状态转换为普通数据快照。
 
 ## 职责范围
 
