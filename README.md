@@ -4,11 +4,11 @@
 
 根据平台入口、账号类别、地区和内容类型选取适用规则，用同一份媒体事实和文案判断能否执行，指出具体字段、计量单位、限制和依据。
 
-0.1.0-alpha.2 保留 P0a 预演，并增加基于完整检测证据的正式判定。内置两个虚构平台，不包含真实平台限额、账号或外发能力。
+0.1.0-alpha.3 保留 P0a 预演，并增加基于完整检测证据的正式判定。内置两个虚构平台，不包含真实平台限额、账号或外发能力。
 
 ## 本地验证
 
-使用 Node.js 24。先在同级目录构建 [media-quality-core 0.1.0-alpha.2](https://github.com/kongbu0621/media-quality-core/tree/253c6bd4ff730c0b874795c976e6a1f07995c729)，再构建本包。运行时只导入其公开的 `/evidence` 接口，不解码文件，不调用 FFmpeg。
+使用 Node.js 24。先在同级目录构建 [media-quality-core 0.1.0-alpha.3](https://github.com/kongbu0621/media-quality-core/tree/6b66a50e6101a33853175de4eff20f7930afd60b)，再构建本包。运行时只导入其公开的 `/evidence` 接口，不解码文件，不调用 FFmpeg。
 
 ```sh
 (cd ../media-quality-core && npm ci && npm run build)
@@ -21,7 +21,7 @@ npm pack
 如需独立安装，在两个目录分别生成 tarball 并在新项目共同安装。不要复用旧版 dist。缺少匹配的 peer 时应重新安装和编译。
 
 ```sh
-npm install ./kongbu0621-media-quality-core-0.1.0-alpha.2.tgz ./kongbu0621-media-platform-specs-0.1.0-alpha.2.tgz
+npm install ./kongbu0621-media-quality-core-0.1.0-alpha.3.tgz ./kongbu0621-media-platform-specs-0.1.0-alpha.3.tgz
 ```
 
 ## 选择判定入口
@@ -111,3 +111,5 @@ function nextRevision(profile: ResolvedProfile, revision: string): Profile {
 | [需求](docs/REQUIREMENTS.md) | 适用范围、规则依据与未知能力 |
 | [架构](docs/ARCHITECTURE.md) | 规则选择、能力判定和结果结构 |
 | [实施方案](docs/IMPLEMENTATION.md) | 边界样例、规则修订与回放 |
+
+正式入口仅接受规定的素材字段。诊断可以使用普通 JSON 字典或无原型字典。请按每个问题的 `state` 解释依据，汇总阻断不代表所有问题都是损坏。

@@ -118,6 +118,8 @@ function checkFields(fields: Fields, p: Limits, { block, unknown, measure }: Rep
 // establish that a current inspection has been completed.
 function verifiedMedia(asset: Asset | undefined, name: 'video' | 'cover', rules: Limits, reporter: Reporter) {
   if (!asset) return media(asset, name, rules, reporter)
+  if (!only(asset, ['sha256', 'byteLength', 'primary', 'report']))
+    return reporter.unknown(name, 'UNKNOWN_FIELD')
   if (evidenceContract !== 'MediaEvidence/v1') return reporter.unknown(name, 'UNSUPPORTED_EVIDENCE')
   const result = validateEvidence(asset.report, {
     role: name === 'video' ? 'VIDEO' : 'COVER',
@@ -129,7 +131,7 @@ function verifiedMedia(asset: Asset | undefined, name: 'video' | 'cover', rules:
   if (!result.issues.length) return reporter.unknown(name, 'UNVERIFIED_MEDIA')
   for (const issue of result.issues) {
     const path = name + '.report' + (issue.path ? '.' + issue.path : '')
-    if (result.state === 'BLOCK') reporter.block(path, issue.code, '请重新检查素材')
+    if ((issue.state ?? result.state) === 'BLOCK') reporter.block(path, issue.code, '请重新检查素材')
     else reporter.unknown(path, issue.code)
   }
 }

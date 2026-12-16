@@ -75,3 +75,48 @@ test('optional diagnostics are bound, never interpreted as permission', () => {
   delete facts.cover.report.imageCheckVersion
   assert.equal(run().state, 'UNRESOLVED')
 })
+
+test('formal evidence rejects unknown asset instructions without suppressing an independent query', () => {
+  for (const key of ['video', 'cover']) {
+    const { facts, cap, run } = sample()
+    cap.requireQuery = true
+    facts[key].futureInstruction = { override: true }
+    const result = run()
+    assert.equal(result.state, 'UNRESOLVED')
+    assert.equal(result.actions.QUERY, 'ALLOW')
+    assert.ok(result.issues.some(i => i.path === key && i.code === 'UNKNOWN_FIELD'))
+    assert.ok(!result.measurements.some(m => m.path.startsWith(key)))
+    delete facts[key].futureInstruction
+    assert.equal(run().state, 'ALLOW')
+  }
+})
+
+test('a damaged file and missing stream evidence keep their separate certainty', () => {
+  const { facts, run } = sample()
+  Object.assign(facts.cover.report, {
+    status: 'INVALID', reason: 'PROBE_ERROR', inventoryComplete: false, streamInventory: [], checkedStreams: []
+  })
+  const result = run()
+  assert.equal(result.state, 'BLOCK')
+  assert.equal(result.issues.find(i => i.code === 'PROBE_ERROR')?.state, 'BLOCK')
+  assert.equal(result.issues.find(i => i.code === 'STREAM_SET')?.state, 'UNRESOLVED')
+  facts.cover.report.inspector = 'past'
+  assert.equal(run().state, 'UNRESOLVED')
+})
+
+test('ordinary null-prototype diagnostic maps replay with the same digest and still reject non-data', () => {
+  const { facts, run } = sample()
+  const notes = Object.assign(Object.create(null), { note: 'decoder note' })
+  facts.cover.report.diagnostics = notes
+  const original = run()
+  assert.equal(original.state, 'ALLOW')
+  facts.cover.report.diagnostics = { ...notes }
+  assert.deepEqual(run(), original)
+  facts.cover.report.diagnostics = Object.create({ note: 'inherited' })
+  assert.throws(() => run(), /JSON_OBJECT_REQUIRED/)
+  let reads = 0
+  Object.defineProperty(notes, 'note', { enumerable: true, get() { reads++; return 'never' } })
+  facts.cover.report.diagnostics = notes
+  assert.throws(() => run(), /JSON_DATA_REQUIRED/)
+  assert.equal(reads, 0)
+})
