@@ -4,9 +4,13 @@ export const record = (v: unknown) => v !== null && typeof v === 'object' && !Ar
 export const only = (v: object, keys: readonly string[]) =>
   record(v) && Object.keys(v).every((k) => keys.includes(k))
 export const present = (s: unknown): s is string => typeof s === 'string' && s.trim() !== '' && s === s.trim()
+// Formal identifiers must survive exact storage and comparison.
+// Historical projections still use the original presence check.
+export const identifier = (s: unknown): s is string => present(s) && !s.includes('\0')
 export const validTime = (n: number) => Number.isSafeInteger(n) && n >= 0
 export const keys = ['platform', 'entry', 'region', 'accountType', 'contentType'] as const
-export const selectorValid = (s: Selector) => only(s, keys) && keys.every((k) => present(s[k]))
+export const selectorValid = (s: Selector, check = identifier) =>
+  only(s, keys) && keys.every((k) => k === 'platform' || k === 'entry' ? check(s[k]) : present(s[k]))
 
 export function seconds(f: Fraction | null | undefined) {
   if (
@@ -22,14 +26,14 @@ export function seconds(f: Fraction | null | undefined) {
 }
 export const positive = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v > 0
 
-export function profileIdentityError(p: Profile) {
-  if (!record(p) || p.schema !== 'Profile/v1' || !present(p.revision)) return 'BAD_VERSION'
-  if (!selectorValid(p.selector)) return 'BAD_SELECTOR'
+export function profileIdentityError(p: Profile, check = identifier) {
+  if (!record(p) || p.schema !== 'Profile/v1' || !check(p.revision)) return 'BAD_VERSION'
+  if (!selectorValid(p.selector, check)) return 'BAD_SELECTOR'
   return null
 }
 
-export function profileError(p: Profile) {
-  const error = profileIdentityError(p)
+export function profileError(p: Profile, check = identifier) {
+  const error = profileIdentityError(p, check)
   if (error) return error
   if (
     !only(p, [
@@ -127,8 +131,10 @@ export function supportMapError(map: Evidence['supports']) {
 
 // Source identity, scope and lifetime also govern the platform's limits.
 // The action table is a separate claim made by that source.
-export function sourceError(e: Evidence, selector: Selector, now: number, id?: string, account = false) {
-  if (!record(e) || !present(e.revision) || !present(e.source) || !record(e.scope)) return 'MISSING_EVIDENCE'
+export function sourceError(
+  e: Evidence, selector: Selector, now: number, id?: string, account = false, check = identifier
+) {
+  if (!record(e) || !check(e.revision) || !check(e.source) || !record(e.scope)) return 'MISSING_EVIDENCE'
   if (!only(e, ['revision', 'source', 'verifiedAt', 'expiresAt', 'revoked', 'scope', 'supports']))
     return 'UNKNOWN_EVIDENCE'
   if (e.revoked !== undefined && e.revoked !== false) return 'REVOKED'
@@ -136,17 +142,17 @@ export function sourceError(e: Evidence, selector: Selector, now: number, id?: s
   if (e.verifiedAt > now) return 'NOT_YET_VALID'
   if (now >= e.expiresAt) return 'EXPIRED'
   const scope = e.scope
-  if (!selectorValid(selector) || !only(scope, [...keys, 'stableAccountId'])) return 'UNKNOWN_SCOPE'
+  if (!selectorValid(selector, check) || !only(scope, [...keys, 'stableAccountId'])) return 'UNKNOWN_SCOPE'
   if (keys.some((k) => scope[k] !== undefined && scope[k] !== selector[k])) return 'WRONG_SCOPE'
   if (
     account &&
-    (!present(id) ||
+    (!check(id) ||
       scope.stableAccountId !== id ||
       scope.platform !== selector.platform ||
       scope.entry !== selector.entry)
   )
     return 'WRONG_ACCOUNT'
-  if (scope.stableAccountId !== undefined && (!present(id) || scope.stableAccountId !== id))
+  if (scope.stableAccountId !== undefined && (!check(id) || scope.stableAccountId !== id))
     return 'WRONG_ACCOUNT'
   return null
 }

@@ -24,6 +24,7 @@ import {
   keys,
   only,
   present,
+  identifier,
   profileError,
   profileIdentityError,
   record,
@@ -48,7 +49,7 @@ export function createRegistry(profiles: readonly Profile[]) {
       })
       const { selector: choice, revision: wanted, stableAccountId: subject } = query
       if (!selectorValid(choice)) return { ok: false, reason: 'NO_MATCH' } as const
-      if (subject !== undefined && !present(subject)) return { ok: false, reason: 'WRONG_ACCOUNT' } as const
+      if (subject !== undefined && !identifier(subject)) return { ok: false, reason: 'WRONG_ACCOUNT' } as const
       const matches = snapshots.filter(
         (p) =>
           record(p) &&
@@ -61,7 +62,7 @@ export function createRegistry(profiles: readonly Profile[]) {
       // Evidence dates cannot choose or roll back a revision.
       const applicable = matches.filter((p) => {
         const bound = p.rules?.scope?.stableAccountId
-        return subject === undefined || !present(bound) || bound === subject || !!profileError(p)
+        return subject === undefined || !identifier(bound) || bound === subject || !!profileError(p)
       })
       if (applicable.length !== 1)
         return { ok: false, reason: applicable.length ? 'AMBIGUOUS' : 'WRONG_ACCOUNT' } as const
@@ -178,8 +179,9 @@ function decide(
   if (!validTime(asOf)) unknown('asOf', 'TIME_UNKNOWN')
   if (!only(cap, ['stableAccountId', 'requested', 'requireQuery', 'account', 'adapter']))
     unknown('capabilities', 'BAD_CAPABILITIES')
-  if (!present(cap?.stableAccountId)) unknown('stableAccountId', 'MISSING_SUBJECT')
-  const error = profileError(p)
+  const check = verified ? identifier : present
+  if (!check(cap?.stableAccountId)) unknown('stableAccountId', 'MISSING_SUBJECT')
+  const error = profileError(p, check)
   if (error) unknown('profile', error)
   const list = Array.isArray(cap?.requested) ? cap.requested : []
   const required = new Set<Action>(list.filter((a) => actions.includes(a)))
@@ -196,8 +198,9 @@ function decide(
 
   const roles = ['rules', 'adapter', 'account'] as const
   const sources = { rules: p?.rules, adapter: cap?.adapter, account: cap?.account }
-  const ruleError =
-    profileIdentityError(p) ?? sourceError(sources.rules, p?.selector, asOf, cap?.stableAccountId)
+  const checkSource = (role: (typeof roles)[number]) =>
+    sourceError(sources[role], p?.selector, asOf, cap?.stableAccountId, role === 'account', check)
+  const ruleError = profileIdentityError(p, check) ?? checkSource('rules')
   function summarize(e: Evidence, error: string | null): EvidenceSummary {
     return {
       digest: record(e) ? digest(e) : null,
@@ -207,14 +210,8 @@ function decide(
   }
   const evidence = {
     rules: summarize(sources.rules, ruleError),
-    adapter: summarize(
-      sources.adapter,
-      sourceError(sources.adapter, p?.selector, asOf, cap?.stableAccountId)
-    ),
-    account: summarize(
-      sources.account,
-      sourceError(sources.account, p?.selector, asOf, cap?.stableAccountId, true)
-    ),
+    adapter: summarize(sources.adapter, checkSource('adapter')),
+    account: summarize(sources.account, checkSource('account')),
   }
   let window =
     !required.size || roles.some((role) => evidence[role].reason !== null)
@@ -252,8 +249,10 @@ function decide(
     inspect(facts?.video, 'video', mediaRules, shared)
     if (required.has('COVER')) inspect(facts?.cover, 'cover', mediaRules, cover)
     checkFields(fields, rules, shared)
-    if (required.has('VISIBILITY') && !present(fields?.visibility))
-      report('VISIBILITY').block('visibility', 'MISSING', '请选择可见范围')
+    if (required.has('VISIBILITY')) {
+      if (!present(fields?.visibility)) report('VISIBILITY').block('visibility', 'MISSING', '请选择可见范围')
+      else if (!check(fields.visibility)) report('VISIBILITY').unknown('visibility', 'BAD_VALUE')
+    }
     if (required.has('SCHEDULE')) {
       const at = fields?.scheduleAt
       if (at === undefined || !validTime(at) || (validTime(asOf) && at <= asOf)) {
