@@ -10,7 +10,10 @@ function canonical(x: unknown, ancestors = new Set<object>()): string {
   if (typeof x !== 'object') throw TypeError('NON_JSON_VALUE')
   if (isProxy(x)) throw TypeError('JSON_DATA_REQUIRED')
   const array = Array.isArray(x)
-  if (Object.getPrototypeOf(x) !== (array ? Array.prototype : Object.prototype))
+  // A dictionary with no prototype has exactly the same JSON encoding.
+  // Custom prototypes, non-data properties and sparse arrays remain invalid.
+  const proto = Object.getPrototypeOf(x)
+  if (array ? proto !== Array.prototype : proto !== Object.prototype && proto !== null)
     throw TypeError('JSON_OBJECT_REQUIRED')
   if (ancestors.has(x)) throw TypeError('CYCLIC_DATA')
   ancestors.add(x)

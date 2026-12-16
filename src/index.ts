@@ -1,7 +1,9 @@
+import { evidenceContract, validateEvidence } from '@kongbu0621/media-quality-core/evidence'
 import { digest, snapshot } from './snapshot.js'
 import { actions } from './types.js'
 import type {
   Action,
+  Asset,
   Capabilities,
   Decision,
   Evidence,
@@ -16,12 +18,14 @@ import type {
 } from './types.js'
 import {
   type Limits,
+  boundAccount,
   sourceError,
   supportMapError,
   validSupport,
   keys,
   only,
   present,
+  identifier,
   profileError,
   profileIdentityError,
   record,
@@ -46,7 +50,7 @@ export function createRegistry(profiles: readonly Profile[]) {
       })
       const { selector: choice, revision: wanted, stableAccountId: subject } = query
       if (!selectorValid(choice)) return { ok: false, reason: 'NO_MATCH' } as const
-      if (subject !== undefined && !present(subject)) return { ok: false, reason: 'WRONG_ACCOUNT' } as const
+      if (subject !== undefined && !identifier(subject)) return { ok: false, reason: 'WRONG_ACCOUNT' } as const
       const matches = snapshots.filter(
         (p) =>
           record(p) &&
@@ -58,8 +62,8 @@ export function createRegistry(profiles: readonly Profile[]) {
       // Only an explicit, disjoint binding can eliminate a candidate.
       // Evidence dates cannot choose or roll back a revision.
       const applicable = matches.filter((p) => {
-        const bound = p.rules?.scope?.stableAccountId
-        return subject === undefined || !present(bound) || bound === subject || !!profileError(p)
+        const bound = boundAccount(p)
+        return subject === undefined || bound === undefined || bound === subject
       })
       if (applicable.length !== 1)
         return { ok: false, reason: applicable.length ? 'AMBIGUOUS' : 'WRONG_ACCOUNT' } as const
@@ -111,13 +115,49 @@ function checkFields(fields: Fields, p: Limits, { block, unknown, measure }: Rep
     block('declaration', 'REQUIRED', '请完成必要声明')
 }
 
-/** Evaluate only the requested operations. UTC instants are integer milliseconds. */
+// Partial Inspection/v1 projections remain usable for local previews and
+// replay of the exact decision made under the earlier rules. They never
+// establish that a current inspection has been completed.
+function verifiedMedia(asset: Asset | undefined, name: 'video' | 'cover', rules: Limits, reporter: Reporter) {
+  if (!asset) return media(asset, name, rules, reporter)
+  if (!only(asset, ['sha256', 'byteLength', 'primary', 'report']))
+    return reporter.unknown(name, 'UNKNOWN_FIELD')
+  if (evidenceContract !== 'MediaEvidence/v1') return reporter.unknown(name, 'UNSUPPORTED_EVIDENCE')
+  const result = validateEvidence(asset.report, {
+    role: name === 'video' ? 'VIDEO' : 'COVER',
+    primary: asset.primary,
+    expected: { sha256: asset.sha256, byteLength: asset.byteLength },
+  })
+  if (result.state === 'ALLOW') return media(asset, name, rules, reporter)
+  // Untrusted measurements cannot establish even a limit violation.
+  if (!result.issues.length) return reporter.unknown(name, 'UNVERIFIED_MEDIA')
+  for (const issue of result.issues) {
+    const path = name + '.report' + (issue.path ? '.' + issue.path : '')
+    if ((issue.state ?? result.state) === 'BLOCK') reporter.block(path, issue.code, '请重新检查素材')
+    else reporter.unknown(path, issue.code)
+  }
+}
+
+/** Local projection and historical replay only. Use evaluateVerified for delivery. */
 export function evaluate(
   p: Profile,
   facts: Facts,
   fields: Fields,
   cap: Capabilities,
   asOf: number
+): Decision {
+  return decide(p, facts, fields, cap, asOf, false)
+}
+
+/** Check current media evidence before applying platform limits. No I/O. */
+export function evaluateVerified(
+  p: Profile, facts: Facts, fields: Fields, cap: Capabilities, asOf: number
+): Decision {
+  return decide(p, facts, fields, cap, asOf, true)
+}
+
+function decide(
+  p: Profile, facts: Facts, fields: Fields, cap: Capabilities, asOf: number, verified: boolean
 ): Decision {
   const profileDigest = digest(p),
     inputDigest = digest({ facts, fields }),
@@ -140,8 +180,9 @@ export function evaluate(
   if (!validTime(asOf)) unknown('asOf', 'TIME_UNKNOWN')
   if (!only(cap, ['stableAccountId', 'requested', 'requireQuery', 'account', 'adapter']))
     unknown('capabilities', 'BAD_CAPABILITIES')
-  if (!present(cap?.stableAccountId)) unknown('stableAccountId', 'MISSING_SUBJECT')
-  const error = profileError(p)
+  const check = verified ? identifier : present
+  if (!check(cap?.stableAccountId)) unknown('stableAccountId', 'MISSING_SUBJECT')
+  const error = profileError(p, check)
   if (error) unknown('profile', error)
   const list = Array.isArray(cap?.requested) ? cap.requested : []
   const required = new Set<Action>(list.filter((a) => actions.includes(a)))
@@ -158,8 +199,9 @@ export function evaluate(
 
   const roles = ['rules', 'adapter', 'account'] as const
   const sources = { rules: p?.rules, adapter: cap?.adapter, account: cap?.account }
-  const ruleError =
-    profileIdentityError(p) ?? sourceError(sources.rules, p?.selector, asOf, cap?.stableAccountId)
+  const checkSource = (role: (typeof roles)[number]) =>
+    sourceError(sources[role], p?.selector, asOf, cap?.stableAccountId, role === 'account', check)
+  const ruleError = profileIdentityError(p, check) ?? checkSource('rules')
   function summarize(e: Evidence, error: string | null): EvidenceSummary {
     return {
       digest: record(e) ? digest(e) : null,
@@ -169,14 +211,8 @@ export function evaluate(
   }
   const evidence = {
     rules: summarize(sources.rules, ruleError),
-    adapter: summarize(
-      sources.adapter,
-      sourceError(sources.adapter, p?.selector, asOf, cap?.stableAccountId)
-    ),
-    account: summarize(
-      sources.account,
-      sourceError(sources.account, p?.selector, asOf, cap?.stableAccountId, true)
-    ),
+    adapter: summarize(sources.adapter, checkSource('adapter')),
+    account: summarize(sources.account, checkSource('account')),
   }
   let window =
     !required.size || roles.some((role) => evidence[role].reason !== null)
@@ -188,6 +224,15 @@ export function evaluate(
 
   if (writes) {
     const shared = report('WRITES')
+    const inspect = verified ? verifiedMedia : media
+    // Keep historical projections and an independent query readable.
+    // A new write cannot interpret an undeclared action as an extension.
+    if (verified) {
+      for (const role of roles) {
+        const table = sources[role]?.supports
+        if (record(table) && !only(table, actions)) shared.unknown(role + '.supports', 'UNKNOWN_FIELD')
+      }
+    }
     const cover = report('COVER')
     if (!only(facts, ['video', 'cover'])) shared.unknown('facts', 'BAD_VALUE')
     const conflict = conflictingAssets(facts)
@@ -202,11 +247,13 @@ export function evaluate(
       destination.unknown(key, code)
     }
     const mediaRules = conflict ? {} : rules
-    media(facts?.video, 'video', mediaRules, shared)
-    if (required.has('COVER')) media(facts?.cover, 'cover', mediaRules, cover)
+    inspect(facts?.video, 'video', mediaRules, shared)
+    if (required.has('COVER')) inspect(facts?.cover, 'cover', mediaRules, cover)
     checkFields(fields, rules, shared)
-    if (required.has('VISIBILITY') && !present(fields?.visibility))
-      report('VISIBILITY').block('visibility', 'MISSING', '请选择可见范围')
+    if (required.has('VISIBILITY')) {
+      if (!present(fields?.visibility)) report('VISIBILITY').block('visibility', 'MISSING', '请选择可见范围')
+      else if (!check(fields.visibility)) report('VISIBILITY').unknown('visibility', 'BAD_VALUE')
+    }
     if (required.has('SCHEDULE')) {
       const at = fields?.scheduleAt
       if (at === undefined || !validTime(at) || (validTime(asOf) && at <= asOf)) {

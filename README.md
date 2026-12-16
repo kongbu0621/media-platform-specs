@@ -4,11 +4,40 @@
 
 根据平台入口、账号类别、地区和内容类型选取适用规则，用同一份媒体事实和文案判断能否执行，指出具体字段、计量单位、限制和依据。
 
-P0a 预发布版已实现离线判定。内置两个虚构平台，不包含真实平台限额、账号或外发能力。
+0.1.0-alpha.6 保留 P0a 预演，并增加基于完整检测证据的正式判定。内置两个虚构平台，不包含真实平台限额、账号或外发能力。
 
 ## 本地验证
 
-使用 Node.js 24，在仓库根目录运行 `npm ci`、`npm test`、`npm pack`。`npm test` 严格编译 ESM 与类型声明，检查包入口的类型并运行判定测试。无运行时依赖。
+使用 Node.js 24。先在同级目录构建 [media-quality-core 0.1.0-alpha.6](https://github.com/kongbu0621/media-quality-core/tree/3f66f758788d1006deec79f2804402ee56f17de0)，再构建本包。运行时只导入其公开的 `/evidence` 接口，不解码文件，不调用 FFmpeg。
+
+```sh
+(cd ../media-quality-core && npm ci && npm run build)
+npm ci
+npm test
+npm run test:pack
+npm pack
+```
+
+如需独立安装，在两个目录分别生成 tarball 并在新项目共同安装。不要复用旧版 dist。缺少匹配的 peer 时应重新安装和编译。
+
+```sh
+npm install ./kongbu0621-media-quality-core-0.1.0-alpha.6.tgz ./kongbu0621-media-platform-specs-0.1.0-alpha.6.tgz
+```
+
+## 选择判定入口
+
+`evaluateVerified(profile, facts, fields, capabilities, asOf)` 用于新的正式判定。每份报告须由可信检测流程提供。调用方从选定文件独立取得 SHA-256、长度及主流编号。校验报告无法证明签发人身份，也不取代授权和交付前的字节复核。示例使用合成素材的完整报告。
+
+```js
+import { evaluateVerified, exampleProfiles, exampleCapabilities } from './dist/index.js'
+import facts from './test/current.json' with { type: 'json' }
+const profile = exampleProfiles()[0]
+const cap = exampleCapabilities(profile, 'local')
+cap.requested = ['UPLOAD']
+console.log(evaluateVerified(profile, facts, {title:'示例'}, cap, 50).state)
+```
+
+`evaluate` 兼容原有预演和历史判定重放，允许精简测量投影。其 ALLOW 只说明所提供的事实满足规则，不能证明检测仍然有效。两个入口都返回 `Decision/v1`，调用方须自行区分用途，不得在正式检查失败时回退到预演。
 
 ```js
 import {createRegistry, evaluate, exampleProfiles, exampleCapabilities} from './dist/index.js'
@@ -82,3 +111,15 @@ function nextRevision(profile: ResolvedProfile, revision: string): Profile {
 | [需求](docs/REQUIREMENTS.md) | 适用范围、规则依据与未知能力 |
 | [架构](docs/ARCHITECTURE.md) | 规则选择、能力判定和结果结构 |
 | [实施方案](docs/IMPLEMENTATION.md) | 边界样例、规则修订与回放 |
+
+正式入口仅接受规定的素材字段。诊断可以使用普通 JSON 字典或无原型字典。请按每个问题的 `state` 解释依据，汇总阻断不代表所有问题都是损坏。
+
+正式写入时，规则、适配器和账号的能力表均只能声明已定义的动作名称。拼错名称时写入结论需要核实。对已有动作仍逐项判定，合法的明确禁止不会被覆盖，独立查询不依赖稿件。历史投影保留原判定语义。
+
+### alpha.5 正式标识
+
+`evaluateVerified` 和规则注册表拒绝含内嵌 NUL 的正式标识。例如把稳定账号改为 `"a\u0000b"`，即使三个来源完全一致，也不能取得有效的账号判定。无效的可见性值只影响对应动作。标题等自由文本和原有 `evaluate` 投影维持原口径。
+
+### alpha.6 规则歧义
+
+同一选择键和修订有多条候选时，只有来源和范围足以明确绑定另一账号，注册表才可排除该候选。例如另一候选声明不同账号，还包含未定义的范围字段，此时不能直接选择通用规则，`resolve` 返回 `AMBIGUOUS`。调用方需要先核实规则来源和适用范围。
