@@ -69,6 +69,7 @@ export interface Asset {
   primary: number
   report: {
     schema: 'Inspection/v1'
+    diagnostics?: Readonly<Record<string, string>>
     inspector?: string
     tools?: { ffprobe: string | null; ffmpeg: string | null }
     reason?: string

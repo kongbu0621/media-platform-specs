@@ -4,11 +4,40 @@
 
 根据平台入口、账号类别、地区和内容类型选取适用规则，用同一份媒体事实和文案判断能否执行，指出具体字段、计量单位、限制和依据。
 
-P0a 预发布版已实现离线判定。内置两个虚构平台，不包含真实平台限额、账号或外发能力。
+0.1.0-alpha.2 保留 P0a 预演，并增加基于完整检测证据的正式判定。内置两个虚构平台，不包含真实平台限额、账号或外发能力。
 
 ## 本地验证
 
-使用 Node.js 24，在仓库根目录运行 `npm ci`、`npm test`、`npm pack`。`npm test` 严格编译 ESM 与类型声明，检查包入口的类型并运行判定测试。无运行时依赖。
+使用 Node.js 24。先在同级目录构建 [media-quality-core 0.1.0-alpha.2](https://github.com/kongbu0621/media-quality-core/tree/253c6bd4ff730c0b874795c976e6a1f07995c729)，再构建本包。运行时只导入其公开的 `/evidence` 接口，不解码文件，不调用 FFmpeg。
+
+```sh
+(cd ../media-quality-core && npm ci && npm run build)
+npm ci
+npm test
+npm run test:pack
+npm pack
+```
+
+如需独立安装，在两个目录分别生成 tarball 并在新项目共同安装。不要复用旧版 dist。缺少匹配的 peer 时应重新安装和编译。
+
+```sh
+npm install ./kongbu0621-media-quality-core-0.1.0-alpha.2.tgz ./kongbu0621-media-platform-specs-0.1.0-alpha.2.tgz
+```
+
+## 选择判定入口
+
+`evaluateVerified(profile, facts, fields, capabilities, asOf)` 用于新的正式判定。每份报告须由可信检测流程提供。调用方从选定文件独立取得 SHA-256、长度及主流编号。校验报告无法证明签发人身份，也不取代授权和交付前的字节复核。示例使用合成素材的完整报告。
+
+```js
+import { evaluateVerified, exampleProfiles, exampleCapabilities } from './dist/index.js'
+import facts from './test/current.json' with { type: 'json' }
+const profile = exampleProfiles()[0]
+const cap = exampleCapabilities(profile, 'local')
+cap.requested = ['UPLOAD']
+console.log(evaluateVerified(profile, facts, {title:'示例'}, cap, 50).state)
+```
+
+`evaluate` 兼容原有预演和历史判定重放，允许精简测量投影。其 ALLOW 只说明所提供的事实满足规则，不能证明检测仍然有效。两个入口都返回 `Decision/v1`，调用方须自行区分用途，不得在正式检查失败时回退到预演。
 
 ```js
 import {createRegistry, evaluate, exampleProfiles, exampleCapabilities} from './dist/index.js'

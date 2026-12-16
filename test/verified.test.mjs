@@ -1,0 +1,77 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import current from './current.json' with { type: 'json' }
+import { evaluate, evaluateVerified } from '../dist/index.js'
+import { input } from './fixtures.mjs'
+
+// FULL inspection snapshots of a generated MP4 and PNG. No decoder is
+// needed here. The inspector owns all policy versions and evidence checks.
+function sample() {
+  const { p, cap, fields } = input()
+  const facts = structuredClone(current)
+  const run = (fn = evaluateVerified) => fn(p, facts, fields, cap, 50)
+  return { p, cap, facts, run }
+}
+test('current evidence uses the same rule interpreter, measurements and digests', () => {
+  const { run } = sample()
+  assert.equal(run().state, 'ALLOW')
+  assert.deepEqual(run(), run(evaluate))
+})
+test('projection remains replayable but cannot authorize a new write', () => {
+  const { p, cap, fields, facts, run } = input()
+  assert.equal(run().state, 'ALLOW')
+  assert.equal(evaluateVerified(p, facts, fields, cap, 50).state, 'UNRESOLVED')
+})
+test('obsolete, incomplete and inconsistent cover evidence cannot impose a platform limit', () => {
+  for (const change of [
+    r => r.imageCheckVersion--, r => r.imageCheckVersion++, r => delete r.imageCheckVersion,
+    r => delete r.tools.binding, r => delete r.imageDisplayVersion,
+    r => r.streamInventory[0].rotation = 90, r => r.toolchainDigest = 'd'.repeat(64),
+    r => r.requireNewFeature = true, r => r.diagnostics = { future: 1 },
+  ]) {
+    const { facts, cap, p, run } = sample()
+    cap.requireQuery = true
+    p.cover.maxWidth = 1
+    change(facts.cover.report)
+    const verdict = run()
+    assert.equal(verdict.state, 'UNRESOLVED')
+    assert.equal(verdict.actions.COVER, 'UNRESOLVED')
+    assert.equal(verdict.actions.QUERY, 'ALLOW')
+    assert.ok(!verdict.measurements.some(m => m.path.startsWith('cover')))
+  }
+})
+test('byte and size bindings, full geometry and independent prohibitions apply to writes', () => {
+  for (const edit of [
+    f => f.video.byteLength++, f => f.video.sha256 = '0'.repeat(64),
+    f => delete f.video.report.streamInventory[0].geometryFrames,
+  ]) {
+    const { facts, cap, run } = sample()
+    edit(facts)
+    assert.notEqual(run().actions.UPLOAD, 'ALLOW')
+    cap.adapter.supports.UPLOAD = 'UNSUPPORTED'
+    assert.equal(run().state, 'BLOCK')
+    cap.requested = ['QUERY']
+    assert.equal(run().state, 'ALLOW')
+  }
+})
+test('platform limits evolve independently of current inspection evidence', () => {
+  const { p, run } = sample()
+  p.cover.maxWidth = 319
+  const old = run()
+  assert.equal(old.state, 'BLOCK')
+  p.revision = 'r2'
+  p.cover.maxWidth = 320
+  const next = run()
+  assert.equal(next.state, 'ALLOW')
+  assert.notEqual(old.profileDigest, next.profileDigest)
+  assert.equal(old.inputDigest, next.inputDigest)
+})
+test('optional diagnostics are bound, never interpreted as permission', () => {
+  const { facts, run } = sample()
+  const old = run()
+  facts.cover.report.diagnostics = { note: '检查完成' }
+  assert.equal(run().state, 'ALLOW')
+  assert.notEqual(run().inputDigest, old.inputDigest)
+  delete facts.cover.report.imageCheckVersion
+  assert.equal(run().state, 'UNRESOLVED')
+})

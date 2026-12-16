@@ -1,7 +1,9 @@
+import { evidenceContract, validateEvidence } from '@kongbu0621/media-quality-core/evidence'
 import { digest, snapshot } from './snapshot.js'
 import { actions } from './types.js'
 import type {
   Action,
+  Asset,
   Capabilities,
   Decision,
   Evidence,
@@ -111,13 +113,47 @@ function checkFields(fields: Fields, p: Limits, { block, unknown, measure }: Rep
     block('declaration', 'REQUIRED', '请完成必要声明')
 }
 
-/** Evaluate only the requested operations. UTC instants are integer milliseconds. */
+// Partial Inspection/v1 projections remain usable for local previews and
+// replay of the exact decision made under the earlier rules. They never
+// establish that a current inspection has been completed.
+function verifiedMedia(asset: Asset | undefined, name: 'video' | 'cover', rules: Limits, reporter: Reporter) {
+  if (!asset) return media(asset, name, rules, reporter)
+  if (evidenceContract !== 'MediaEvidence/v1') return reporter.unknown(name, 'UNSUPPORTED_EVIDENCE')
+  const result = validateEvidence(asset.report, {
+    role: name === 'video' ? 'VIDEO' : 'COVER',
+    primary: asset.primary,
+    expected: { sha256: asset.sha256, byteLength: asset.byteLength },
+  })
+  if (result.state === 'ALLOW') return media(asset, name, rules, reporter)
+  // Untrusted measurements cannot establish even a limit violation.
+  if (!result.issues.length) return reporter.unknown(name, 'UNVERIFIED_MEDIA')
+  for (const issue of result.issues) {
+    const path = name + '.report' + (issue.path ? '.' + issue.path : '')
+    if (result.state === 'BLOCK') reporter.block(path, issue.code, '请重新检查素材')
+    else reporter.unknown(path, issue.code)
+  }
+}
+
+/** Local projection and historical replay only. Use evaluateVerified for delivery. */
 export function evaluate(
   p: Profile,
   facts: Facts,
   fields: Fields,
   cap: Capabilities,
   asOf: number
+): Decision {
+  return decide(p, facts, fields, cap, asOf, media)
+}
+
+/** Check current media evidence before applying platform limits. No I/O. */
+export function evaluateVerified(
+  p: Profile, facts: Facts, fields: Fields, cap: Capabilities, asOf: number
+): Decision {
+  return decide(p, facts, fields, cap, asOf, verifiedMedia)
+}
+
+function decide(
+  p: Profile, facts: Facts, fields: Fields, cap: Capabilities, asOf: number, inspect: typeof media
 ): Decision {
   const profileDigest = digest(p),
     inputDigest = digest({ facts, fields }),
@@ -202,8 +238,8 @@ export function evaluate(
       destination.unknown(key, code)
     }
     const mediaRules = conflict ? {} : rules
-    media(facts?.video, 'video', mediaRules, shared)
-    if (required.has('COVER')) media(facts?.cover, 'cover', mediaRules, cover)
+    inspect(facts?.video, 'video', mediaRules, shared)
+    if (required.has('COVER')) inspect(facts?.cover, 'cover', mediaRules, cover)
     checkFields(fields, rules, shared)
     if (required.has('VISIBILITY') && !present(fields?.visibility))
       report('VISIBILITY').block('visibility', 'MISSING', '请选择可见范围')
