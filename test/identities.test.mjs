@@ -79,3 +79,38 @@ test('invalid visibility affects only its action and free text is preserved', ()
   assert.equal(d.actions.UPLOAD, 'ALLOW')
   assert.equal(d.measurements.find(m => m.path === 'title').actual, 3)
 })
+
+test('an uninterpretable account binding cannot resolve a conflict in favor of generic rules', () => {
+  const { p, cap } = fixture()
+  for (const [name, change, reason] of [
+    ['source', e => e.source = bad, 'MISSING_EVIDENCE'],
+    ['revision', e => e.revision = bad, 'MISSING_EVIDENCE'],
+    ['unknown evidence', e => e.futurePolicy = true, 'UNKNOWN_EVIDENCE'],
+    ['unknown scope', e => e.scope.allSubjects = true, 'UNKNOWN_SCOPE'],
+    ['inconsistent scope', e => e.scope.entry = 'other-entry', 'WRONG_SCOPE'],
+  ]) {
+    const other = structuredClone(p)
+    other.rules.scope.stableAccountId = 'other'
+    other.rules.supports.UPLOAD = 'UNSUPPORTED'
+    change(other.rules)
+    const lookup = (profiles, id) => createRegistry(profiles).resolve(p.selector, 50, p.revision, id)
+    assert.deepEqual(lookup([other], 'other'), { ok: false, reason }, name)
+    for (const profiles of [[p, other], [other, p]]) {
+      assert.deepEqual(lookup(profiles, cap.stableAccountId), { ok: false, reason: 'AMBIGUOUS' }, name)
+    }
+  }
+})
+
+test('unrelated account bindings stay disjoint regardless of evidence dates and action status', () => {
+  const { p, cap } = fixture()
+  const other = structuredClone(p)
+  other.rules.scope.stableAccountId = 'other'
+  other.rules.supports.UPLOAD = 'UNSUPPORTED'
+  other.rules.expiresAt = 50
+  const registry = createRegistry([p, other])
+  for (const now of [49, 50]) {
+    const lookup = id => registry.resolve(p.selector, now, p.revision, id)
+    assert.deepEqual(lookup(cap.stableAccountId), { ok: true, profile: p })
+    assert.deepEqual(lookup('other'), { ok: false, reason: 'AMBIGUOUS' })
+  }
+})

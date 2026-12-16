@@ -1,6 +1,6 @@
 {
   "name": "@kongbu0621/media-platform-specs",
-  "version": "0.1.0-alpha.5",
+  "version": "0.1.0-alpha.6",
   "type": "module",
   "files": [
     "dist"
@@ -27,6 +27,6 @@
     "@kongbu0621/media-quality-core": "file:../media-quality-core"
   },
   "peerDependencies": {
-    "@kongbu0621/media-quality-core": "0.1.0-alpha.5"
+    "@kongbu0621/media-quality-core": "0.1.0-alpha.6"
   }
 }

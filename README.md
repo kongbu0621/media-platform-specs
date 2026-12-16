@@ -4,11 +4,11 @@
 
 根据平台入口、账号类别、地区和内容类型选取适用规则，用同一份媒体事实和文案判断能否执行，指出具体字段、计量单位、限制和依据。
 
-0.1.0-alpha.5 保留 P0a 预演，并增加基于完整检测证据的正式判定。内置两个虚构平台，不包含真实平台限额、账号或外发能力。
+0.1.0-alpha.6 保留 P0a 预演，并增加基于完整检测证据的正式判定。内置两个虚构平台，不包含真实平台限额、账号或外发能力。
 
 ## 本地验证
 
-使用 Node.js 24。先在同级目录构建 [media-quality-core 0.1.0-alpha.5](https://github.com/kongbu0621/media-quality-core/tree/de724bb73434abbfcc19f078af69a6a178393ad3)，再构建本包。运行时只导入其公开的 `/evidence` 接口，不解码文件，不调用 FFmpeg。
+使用 Node.js 24。先在同级目录构建 [media-quality-core 0.1.0-alpha.6](https://github.com/kongbu0621/media-quality-core/tree/3f66f758788d1006deec79f2804402ee56f17de0)，再构建本包。运行时只导入其公开的 `/evidence` 接口，不解码文件，不调用 FFmpeg。
 
 ```sh
 (cd ../media-quality-core && npm ci && npm run build)
@@ -21,7 +21,7 @@ npm pack
 如需独立安装，在两个目录分别生成 tarball 并在新项目共同安装。不要复用旧版 dist。缺少匹配的 peer 时应重新安装和编译。
 
 ```sh
-npm install ./kongbu0621-media-quality-core-0.1.0-alpha.5.tgz ./kongbu0621-media-platform-specs-0.1.0-alpha.5.tgz
+npm install ./kongbu0621-media-quality-core-0.1.0-alpha.6.tgz ./kongbu0621-media-platform-specs-0.1.0-alpha.6.tgz
 ```
 
 ## 选择判定入口
@@ -119,3 +119,7 @@ function nextRevision(profile: ResolvedProfile, revision: string): Profile {
 ### alpha.5 正式标识
 
 `evaluateVerified` 和规则注册表拒绝含内嵌 NUL 的正式标识。例如把稳定账号改为 `"a\u0000b"`，即使三个来源完全一致，也不能取得有效的账号判定。无效的可见性值只影响对应动作。标题等自由文本和原有 `evaluate` 投影维持原口径。
+
+### alpha.6 规则歧义
+
+同一选择键和修订有多条候选时，只有来源和范围足以明确绑定另一账号，注册表才可排除该候选。例如另一候选声明不同账号，还包含未定义的范围字段，此时不能直接选择通用规则，`resolve` 返回 `AMBIGUOUS`。调用方需要先核实规则来源和适用范围。

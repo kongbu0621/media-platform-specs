@@ -18,6 +18,7 @@ import type {
 } from './types.js'
 import {
   type Limits,
+  boundAccount,
   sourceError,
   supportMapError,
   validSupport,
@@ -61,8 +62,8 @@ export function createRegistry(profiles: readonly Profile[]) {
       // Only an explicit, disjoint binding can eliminate a candidate.
       // Evidence dates cannot choose or roll back a revision.
       const applicable = matches.filter((p) => {
-        const bound = p.rules?.scope?.stableAccountId
-        return subject === undefined || !identifier(bound) || bound === subject || !!profileError(p)
+        const bound = boundAccount(p)
+        return subject === undefined || bound === undefined || bound === subject
       })
       if (applicable.length !== 1)
         return { ok: false, reason: applicable.length ? 'AMBIGUOUS' : 'WRONG_ACCOUNT' } as const

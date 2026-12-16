@@ -129,21 +129,41 @@ export function supportMapError(map: Evidence['supports']) {
   return only(map, actions) && Object.values(map).every(validSupport) ? null : 'INVALID_SUPPORT'
 }
 
+function sourceIdentityError(e: Evidence, check = identifier) {
+  if (!record(e) || !check(e.revision) || !check(e.source) || !record(e.scope)) return 'MISSING_EVIDENCE'
+  if (!only(e, ['revision', 'source', 'verifiedAt', 'expiresAt', 'revoked', 'scope', 'supports']))
+    return 'UNKNOWN_EVIDENCE'
+  return null
+}
+
+function scopeError(scope: Evidence['scope'], selector: Selector, check = identifier) {
+  if (!selectorValid(selector, check) || !only(scope, [...keys, 'stableAccountId'])) return 'UNKNOWN_SCOPE'
+  if (keys.some((k) => scope[k] !== undefined && scope[k] !== selector[k])) return 'WRONG_SCOPE'
+  return null
+}
+
+// Resolve an account binding independently of expiration and action support.
+// An unknown scope cannot prove that a conflicting rule belongs elsewhere.
+export function boundAccount(p: Profile) {
+  if (profileError(p) || sourceIdentityError(p.rules) || scopeError(p.rules.scope, p.selector)) return
+  const id = p.rules.scope.stableAccountId
+  return identifier(id) ? id : undefined
+}
+
 // Source identity, scope and lifetime also govern the platform's limits.
 // The action table is a separate claim made by that source.
 export function sourceError(
   e: Evidence, selector: Selector, now: number, id?: string, account = false, check = identifier
 ) {
-  if (!record(e) || !check(e.revision) || !check(e.source) || !record(e.scope)) return 'MISSING_EVIDENCE'
-  if (!only(e, ['revision', 'source', 'verifiedAt', 'expiresAt', 'revoked', 'scope', 'supports']))
-    return 'UNKNOWN_EVIDENCE'
+  const identity = sourceIdentityError(e, check)
+  if (identity) return identity
   if (e.revoked !== undefined && e.revoked !== false) return 'REVOKED'
   if (!validTime(now) || !validTime(e.verifiedAt) || !validTime(e.expiresAt)) return 'TIME_UNKNOWN'
   if (e.verifiedAt > now) return 'NOT_YET_VALID'
   if (now >= e.expiresAt) return 'EXPIRED'
   const scope = e.scope
-  if (!selectorValid(selector, check) || !only(scope, [...keys, 'stableAccountId'])) return 'UNKNOWN_SCOPE'
-  if (keys.some((k) => scope[k] !== undefined && scope[k] !== selector[k])) return 'WRONG_SCOPE'
+  const error = scopeError(scope, selector, check)
+  if (error) return error
   if (
     account &&
     (!check(id) ||
