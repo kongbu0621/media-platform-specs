@@ -144,18 +144,18 @@ export function evaluate(
   cap: Capabilities,
   asOf: number
 ): Decision {
-  return decide(p, facts, fields, cap, asOf, media)
+  return decide(p, facts, fields, cap, asOf, false)
 }
 
 /** Check current media evidence before applying platform limits. No I/O. */
 export function evaluateVerified(
   p: Profile, facts: Facts, fields: Fields, cap: Capabilities, asOf: number
 ): Decision {
-  return decide(p, facts, fields, cap, asOf, verifiedMedia)
+  return decide(p, facts, fields, cap, asOf, true)
 }
 
 function decide(
-  p: Profile, facts: Facts, fields: Fields, cap: Capabilities, asOf: number, inspect: typeof media
+  p: Profile, facts: Facts, fields: Fields, cap: Capabilities, asOf: number, verified: boolean
 ): Decision {
   const profileDigest = digest(p),
     inputDigest = digest({ facts, fields }),
@@ -226,6 +226,15 @@ function decide(
 
   if (writes) {
     const shared = report('WRITES')
+    const inspect = verified ? verifiedMedia : media
+    // Keep historical projections and an independent query readable.
+    // A new write cannot interpret an undeclared action as an extension.
+    if (verified) {
+      for (const role of roles) {
+        const table = sources[role]?.supports
+        if (record(table) && !only(table, actions)) shared.unknown(role + '.supports', 'UNKNOWN_FIELD')
+      }
+    }
     const cover = report('COVER')
     if (!only(facts, ['video', 'cover'])) shared.unknown('facts', 'BAD_VALUE')
     const conflict = conflictingAssets(facts)

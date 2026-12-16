@@ -120,3 +120,26 @@ test('ordinary null-prototype diagnostic maps replay with the same digest and st
   assert.throws(() => run(), /JSON_DATA_REQUIRED/)
   assert.equal(reads, 0)
 })
+
+test('formal writes reject unrecognized action keys while independent queries and replay retain scope', () => {
+  for (const role of ['rules', 'adapter', 'account']) {
+    const { p, cap, run } = sample()
+    const source = role === 'rules' ? p.rules : cap[role]
+    cap.requireQuery = true
+    source.supports.UPLAOD = 'UNSUPPORTED'
+    assert.equal(run(evaluate).state, 'ALLOW')
+    const result = run()
+    assert.equal(result.state, 'UNRESOLVED')
+    assert.equal(result.actions.UPLOAD, 'UNRESOLVED')
+    assert.equal(result.actions.QUERY, 'ALLOW')
+    assert.ok(result.issues.some(i => i.path === role + '.supports' && i.code === 'UNKNOWN_FIELD'))
+    source.supports.UPLOAD = 'UNSUPPORTED'
+    assert.equal(run().state, 'BLOCK')
+    cap.requested = ['QUERY']
+    assert.equal(run().state, 'ALLOW')
+    delete source.supports.UPLAOD
+    source.supports.UPLOAD = 'SUPPORTED'
+    cap.requested = ['UPLOAD']
+    assert.equal(run().state, 'ALLOW')
+  }
+})
