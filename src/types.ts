@@ -5,6 +5,7 @@ export const actions = Object.freeze([
   'SCHEDULE',
   'COVER',
   'VISIBILITY',
+  'DRAFT',
 ] as const)
 export type Action = (typeof actions)[number]
 export type Support = 'SUPPORTED' | 'UNSUPPORTED' | 'UNKNOWN'

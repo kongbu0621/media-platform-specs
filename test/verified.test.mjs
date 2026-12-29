@@ -17,6 +17,32 @@ test('current evidence uses the same rule interpreter, measurements and digests'
   assert.equal(run().state, 'ALLOW')
   assert.deepEqual(run(), run(evaluate))
 })
+test('remote draft needs independent rules, adapter and account evidence', () => {
+  const { p, cap, run } = sample()
+  cap.requested = ['UPLOAD', 'DRAFT']
+  cap.requireQuery = true
+  const sources = [p.rules, cap.adapter, cap.account]
+  for (const source of sources) assert.equal(source.supports.DRAFT, undefined)
+  assert.equal(run().actions.DRAFT, 'UNRESOLVED')
+  for (const source of sources) source.supports.DRAFT = 'SUPPORTED'
+  assert.equal(run().state, 'ALLOW')
+  for (const source of sources) {
+    for (const [value, result] of [[null, 'UNRESOLVED'], ['UNKNOWN', 'UNRESOLVED'], ['UNSUPPORTED', 'BLOCK']]) {
+      if (value === null) delete source.supports.DRAFT
+      else source.supports.DRAFT = value
+      const d = run()
+      assert.equal(d.actions.DRAFT, result)
+      assert.equal(d.state, result)
+      assert.equal(d.actions.UPLOAD, 'ALLOW')
+      assert.equal(d.actions.QUERY, 'ALLOW')
+    }
+    cap.requested = ['UPLOAD', 'SUBMIT']
+    assert.equal(run().state, 'ALLOW')
+    assert.equal(run().actions.DRAFT, undefined)
+    cap.requested = ['UPLOAD', 'DRAFT']
+    source.supports.DRAFT = 'SUPPORTED'
+  }
+})
 test('projection remains replayable but cannot authorize a new write', () => {
   const { p, cap, fields, facts, run } = input()
   assert.equal(run().state, 'ALLOW')

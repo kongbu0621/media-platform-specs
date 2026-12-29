@@ -34,7 +34,8 @@ test('an invalid support value is diagnosed only on that action and never replac
       fields.scheduleAt = 70
       fields.visibility = 'PRIVATE'
       facts.cover = cover()
-      for (const source of Object.values(sources)) source.supports.SCHEDULE = 'SUPPORTED'
+      for (const source of Object.values(sources))
+        source.supports = Object.fromEntries(actions.map(key => [key, 'SUPPORTED']))
       sources[role].supports[action] = 'YES'
       const d = run()
       assert.equal(d.state, 'UNRESOLVED')
