@@ -5,6 +5,23 @@ import { createRegistry, evaluate } from '../dist/index.js'
 import { input, time, cover, media } from './fixtures.mjs'
 const states = ['SUPPORTED', 'UNKNOWN', 'UNSUPPORTED']
 
+test('manual entry needs its own rules, adapter and subject and respects a prohibition', () => {
+  const { p, facts, fields, cap } = input()
+  cap.requested = ['UPLOAD', 'SUBMIT']
+  const result = () => evaluate(p, facts, fields, cap, 50).state
+  assert.equal(result(), 'ALLOW')
+  p.selector.entry = 'manual'
+  assert.notEqual(result(), 'ALLOW')
+  p.rules.scope.entry = 'manual'
+  assert.notEqual(result(), 'ALLOW')
+  cap.adapter.scope.entry = 'manual'
+  assert.notEqual(result(), 'ALLOW')
+  cap.account.scope.entry = 'manual'
+  assert.equal(result(), 'ALLOW')
+  p.rules.supports.SUBMIT = 'UNSUPPORTED'
+  assert.equal(result(), 'BLOCK')
+})
+
 test('selector is exact, unambiguous and immutable across revisions', () => {
   const { p } = input()
   const next = { ...structuredClone(p), revision: 'r2' }
