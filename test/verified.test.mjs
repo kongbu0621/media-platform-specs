@@ -17,6 +17,21 @@ test('current evidence uses the same rule interpreter, measurements and digests'
   assert.equal(run().state, 'ALLOW')
   assert.deepEqual(run(), run(evaluate))
 })
+test('a decoder that could not start leaves only dependent actions unresolved', () => {
+  for (const role of ['video', 'cover']) {
+    const { facts, run } = sample()
+    const { report } = facts[role]
+    const failure = { status: 'INCOMPLETE', reason: 'TOOL_UNAVAILABLE' }
+    Object.assign(report, failure)
+    Object.assign(report.checkedStreams[0], failure, { exitCode: null, frames: 0, range: null })
+    const decision = run()
+    assert.equal(decision.state, 'UNRESOLVED')
+    assert.equal(decision.actions.COVER, 'UNRESOLVED')
+    assert.equal(decision.actions.UPLOAD, role === 'video' ? 'UNRESOLVED' : 'ALLOW')
+    assert.ok(decision.issues.some(issue => issue.path === role + '.report.status' && issue.code === failure.reason))
+    assert.ok(!decision.issues.some(issue => issue.code === 'DAMAGED'))
+  }
+})
 test('remote draft needs independent rules, adapter and account evidence', () => {
   const { p, cap, run } = sample()
   cap.requested = ['UPLOAD', 'DRAFT']
