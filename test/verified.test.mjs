@@ -17,6 +17,39 @@ test('current evidence uses the same rule interpreter, measurements and digests'
   assert.equal(run().state, 'ALLOW')
   assert.deepEqual(run(), run(evaluate))
 })
+test('Matroska rotation evidence gates fresh writes without changing projection or lookup', () => {
+  for (const format of ['matroska,webm', 'webm,matroska', 'matroska', 'webm']) {
+    const { p, facts, cap, run } = sample()
+    const { report } = facts.video
+    report.format = format
+    delete report.containerIntegrity
+    p.dimensions = { basis: 'DISPLAY', maxWidth: 320, maxHeight: 240 }
+    cap.requireQuery = true
+    const prior = run(evaluate)
+    assert.equal(prior.state, 'ALLOW')
+    for (const version of [undefined, 0, 2]) {
+      if (version !== undefined) report.videoDisplayVersion = version
+      const stale = run()
+      if (version === undefined) assert.equal(stale.inputDigest, prior.inputDigest)
+      assert.equal(stale.actions.UPLOAD, 'UNRESOLVED')
+      assert.equal(stale.actions.QUERY, 'ALLOW')
+      assert.ok(stale.issues.some(i => i.path === 'video.report.videoDisplayVersion' &&
+        i.code === 'FRAME_GEOMETRY_RECHECK_REQUIRED'))
+      assert.ok(!stale.measurements.some(m => m.path.startsWith('video.')))
+      assert.ok(stale.measurements.some(m => m.path.startsWith('cover.')))
+    }
+    report.videoDisplayVersion = 1
+    Object.assign(report.streamInventory[0], { rotation: 90, displayWidth: 240, displayHeight: 320 })
+    const updated = run()
+    assert.equal(updated.state, 'BLOCK')
+    assert.notEqual(updated.inputDigest, prior.inputDigest)
+    const limit = updated.issues.find(i => i.code === 'LIMIT')
+    assert.equal(limit.path, 'video.report.streamInventory[0].displayHeight')
+    assert.equal(limit.actual, 320)
+    p.dimensions.basis = 'ENCODED'
+    assert.equal(run().state, 'ALLOW')
+  }
+})
 test('a decoder that could not start leaves only dependent actions unresolved', () => {
   for (const role of ['video', 'cover']) {
     const { facts, run } = sample()
