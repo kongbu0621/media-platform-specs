@@ -4,7 +4,9 @@
 
 根据平台入口、账号类别、地区和内容类型选取适用规则，用同一份媒体事实和文案判断能否执行，指出具体字段、计量单位、限制和依据。
 
-0.1.0-alpha.18 支持 P0a 预演、完整检测证据判定和独立远端建稿。内置两个虚构平台，不包含真实平台限额、账号或外发能力。
+0.1.0-alpha.19 支持 P0a 预演、完整检测证据判定和独立远端建稿。内置两个虚构平台，不包含真实平台限额、账号或外发能力。
+
+新增 `pilotFacts('douyin')` 和 `pilotFacts('wechat-channels')`，供本地准备材料。详见[平台能力与待验条件](docs/PILOT.md)。这些资料不产生账号授权或发布判定。
 
 ## 本地验证
 
@@ -21,7 +23,7 @@ npm pack
 如需独立安装，在两个目录分别生成 tarball 并在新项目共同安装。不要复用旧版 dist。缺少匹配的 peer 时应重新安装和编译。
 
 ```sh
-npm install ./kongbu0621-media-quality-core-0.1.0-alpha.17.tgz ./kongbu0621-media-platform-specs-0.1.0-alpha.18.tgz
+npm install ./kongbu0621-media-quality-core-0.1.0-alpha.17.tgz ./kongbu0621-media-platform-specs-0.1.0-alpha.19.tgz
 ```
 
 ## 选择判定入口

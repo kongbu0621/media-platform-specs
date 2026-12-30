@@ -1,3 +1,4 @@
+export { pilotFacts, type PilotPlatform, type PilotAction, type PilotEvidence } from './pilot.js'
 import { evidenceContract, validateEvidence } from '@kongbu0621/media-quality-core/evidence'
 import { digest, snapshot } from './snapshot.js'
 import { actions } from './types.js'
