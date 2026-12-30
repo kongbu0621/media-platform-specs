@@ -1,5 +1,4 @@
-import { actions } from './types.js'
-import type { Capabilities, Evidence, Profile, Selector, Support } from './types.js'
+import type { Capabilities, Evidence, Profile, Selector } from './types.js'
 
 function example(selector: Selector, source: string, id?: string): Evidence {
   return {
@@ -8,9 +7,15 @@ function example(selector: Selector, source: string, id?: string): Evidence {
     verifiedAt: 0,
     expiresAt: 4102444800000,
     scope: { ...selector, ...(id ? { stableAccountId: id } : {}) },
-    supports: Object.fromEntries(
-      actions.map((a) => [a, a === 'SCHEDULE' ? 'UNSUPPORTED' : ('SUPPORTED' as Support)])
-    ),
+    // Keep this fixture explicit. A new action must never inherit permission.
+    supports: {
+      UPLOAD: 'SUPPORTED',
+      SUBMIT: 'SUPPORTED',
+      QUERY: 'SUPPORTED',
+      SCHEDULE: 'UNSUPPORTED',
+      COVER: 'SUPPORTED',
+      VISIBILITY: 'SUPPORTED',
+    },
   }
 }
 

@@ -2,6 +2,7 @@
 import {
   createRegistry,
   evaluate,
+  evaluateVerified,
   exampleCapabilities,
   exampleProfiles,
   type Profile,
@@ -27,3 +28,9 @@ if (result.ok) {
   // @ts-expect-error Account binding cannot change in place.
   delete profile.rules.scope.stableAccountId
 }
+
+import type { createInspector } from '@kongbu0621/media-quality-core'
+type FullReport = Awaited<ReturnType<ReturnType<typeof createInspector>['inspect']>>
+declare const report: FullReport
+evaluateVerified(draft, { video: { sha256: 'a'.repeat(64), byteLength: 1, primary: 0, report } },
+  {}, exampleCapabilities(draft, 'example'), 50)

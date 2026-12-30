@@ -5,6 +5,7 @@ export const actions = Object.freeze([
   'SCHEDULE',
   'COVER',
   'VISIBILITY',
+  'DRAFT',
 ] as const)
 export type Action = (typeof actions)[number]
 export type Support = 'SUPPORTED' | 'UNSUPPORTED' | 'UNKNOWN'
@@ -69,6 +70,7 @@ export interface Asset {
   primary: number
   report: {
     schema: 'Inspection/v1'
+    diagnostics?: Readonly<Record<string, string>>
     inspector?: string
     tools?: { ffprobe: string | null; ffmpeg: string | null }
     reason?: string

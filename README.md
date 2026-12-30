@@ -4,11 +4,40 @@
 
 根据平台入口、账号类别、地区和内容类型选取适用规则，用同一份媒体事实和文案判断能否执行，指出具体字段、计量单位、限制和依据。
 
-P0a 预发布版已实现离线判定。内置两个虚构平台，不包含真实平台限额、账号或外发能力。
+0.1.0-alpha.18 支持 P0a 预演、完整检测证据判定和独立远端建稿。内置两个虚构平台，不包含真实平台限额、账号或外发能力。
 
 ## 本地验证
 
-使用 Node.js 24，在仓库根目录运行 `npm ci`、`npm test`、`npm pack`。`npm test` 严格编译 ESM 与类型声明，检查包入口的类型并运行判定测试。无运行时依赖。
+使用 Node.js 24。先在同级目录构建 [media-quality-core 0.1.0-alpha.17](https://github.com/kongbu0621/media-quality-core/tree/25dd8ccc01a67bd9f01d743a6879479307e9a041)，再构建本包。运行时只导入其公开的 `/evidence` 接口，不解码文件，不调用 FFmpeg。
+
+```sh
+(cd ../media-quality-core && npm ci && npm run build)
+npm ci
+npm test
+npm run test:pack
+npm pack
+```
+
+如需独立安装，在两个目录分别生成 tarball 并在新项目共同安装。不要复用旧版 dist。缺少匹配的 peer 时应重新安装和编译。
+
+```sh
+npm install ./kongbu0621-media-quality-core-0.1.0-alpha.17.tgz ./kongbu0621-media-platform-specs-0.1.0-alpha.18.tgz
+```
+
+## 选择判定入口
+
+`evaluateVerified(profile, facts, fields, capabilities, asOf)` 用于新的正式判定。每份报告须由可信检测流程提供。调用方从选定文件独立取得 SHA-256、长度及主流编号。校验报告无法证明签发人身份，也不取代授权和交付前的字节复核。示例使用合成素材的完整报告。
+
+```js
+import { evaluateVerified, exampleProfiles, exampleCapabilities } from './dist/index.js'
+import facts from './test/current.json' with { type: 'json' }
+const profile = exampleProfiles()[0]
+const cap = exampleCapabilities(profile, 'local')
+cap.requested = ['UPLOAD']
+console.log(evaluateVerified(profile, facts, {title:'示例'}, cap, 50).state)
+```
+
+`evaluate` 兼容原有预演和历史判定重放，允许精简测量投影。其 ALLOW 只说明所提供的事实满足规则，不能证明检测仍然有效。两个入口都返回 `Decision/v1`，调用方须自行区分用途，不得在正式检查失败时回退到预演。
 
 ```js
 import {createRegistry, evaluate, exampleProfiles, exampleCapabilities} from './dist/index.js'
@@ -82,3 +111,65 @@ function nextRevision(profile: ResolvedProfile, revision: string): Profile {
 | [需求](docs/REQUIREMENTS.md) | 适用范围、规则依据与未知能力 |
 | [架构](docs/ARCHITECTURE.md) | 规则选择、能力判定和结果结构 |
 | [实施方案](docs/IMPLEMENTATION.md) | 边界样例、规则修订与回放 |
+
+正式入口仅接受规定的素材字段。诊断可以使用普通 JSON 字典或无原型字典。请按每个问题的 `state` 解释依据，汇总阻断不代表所有问题都是损坏。
+
+正式写入时，规则、适配器和账号的能力表均只能声明已定义的动作名称。拼错名称时写入结论需要核实。对已有动作仍逐项判定，合法的明确禁止不会被覆盖，独立查询不依赖稿件。历史投影保留原判定语义。
+
+### alpha.5 正式标识
+
+`evaluateVerified` 和规则注册表拒绝含内嵌 NUL 的正式标识。例如把稳定账号改为 `"a\u0000b"`，即使三个来源完全一致，也不能取得有效的账号判定。无效的可见性值只影响对应动作。标题等自由文本和原有 `evaluate` 投影维持原口径。
+
+### alpha.18 · 通用检查与正式判定
+
+配套 Quality α17。对同一份绑定正确的旧视频报告，`check` 与 `evaluateVerified` 的上传判定都区分未启动和真实解码失败。正式判定仍使用 `validateEvidence`，保留独立的查询能力和封面测量。已有 `evaluate` 历史投影的复算方式不变。
+
+### alpha.17 · 解码未启动时的判定
+
+配套 Quality α16。`evaluateVerified` 对旧报告中的 `DECODE` 复查实际解码记录。所有轨道都未启动时，视频上传待核对，问题位于 `video.report.reason`。另一轨确有解码失败时仍阻断上传。两种情况下查询权限均按自身条件判断。
+
+### alpha.16 · MKV 和 WebM 的判定
+
+正式判定时，旧版视频报告会在 `video.report.videoDisplayVersion` 提示重新检测。重检后，`DISPLAY` 用旋转后的宽高，`ENCODED` 用编码宽高。查询已有作品的能力仍独立判定。请与 Quality α15 一起升级。
+
+### alpha.15 解码器启动失败
+
+配套 Quality α14。`TOOL_UNAVAILABLE` 表示工具未能启动，`exitCode` 可以为空。视频检测未完成时写入依据不足。仅封面遇到该错误时，保留视频上传的独立判定，含该封面的计划不能批准。
+
+### alpha.14 取消后的报告
+
+配套 Quality α13。检测在清理期间被取消时，`diagnostics.priorReason` 可保留先前故障。判定仍依据报告状态和检测证据。即使有文件摘要和长度，也不能仅凭这些诊断信息允许上传。
+
+### alpha.13 核对具体字段
+
+配套 Quality α12。`evaluateVerified` 会区分选择参数和报告字段。选成音轨时核对 `video.primary`，封面报告长度与所选原件不符时核对 `cover.report.byteLength`。报告整体有未知字段时定位到对应的 `report`。已通过的正式判定与历史预演沿用原规则。
+
+### alpha.12 原件复读
+
+配套 Quality α11。最终复读或关闭失败时，既有解码记录只供排查。`READ_FAILED` 报告保持 `UNRESOLVED`，请检查存储并再次检测。规格和账号能力规则保持不变。
+
+### alpha.11 解码证据一致性
+
+配套 Quality α10。工具超时和启动失败都不能取得发布许可。双轨文件的一条流声称正常退出却缺少结束依据，退出码同时显示异常时，判定为 `UNRESOLVED`。请核对检测工具并重新检测，避免把报告矛盾解释成素材损坏。已有一致的损坏证据仍会阻断。
+
+### alpha.10 清理失败的证据
+
+配套 Quality α9。即使已解码全部帧，检测端因快照清理失败返回的 `INCOMPLETE` 仍无法证明检测成功。正式判定使用 `/evidence` 的结论。平台规则不解释临时文件路径或诊断标记。
+
+### alpha.9 检测依赖
+
+配套 Quality α8，修正长进度行下的解码结束判定。Specs 仍通过 `/evidence` 核对原报告，没有进度原文可供重算。若旧检测工具曾出现异常输出，请先重新检测。平台规则和判定接口保持不变。
+
+### alpha.8 检测依赖
+
+本版锁定 Quality α7 的取消修复。判定接口、动作集合及历史报告要求与 α7 一致。仅使用公开的 `/evidence` 校验结果，调用方取消检测后仍不能用不完整报告取得写入许可。
+
+### alpha.7 远端建稿
+
+若入口需要先上传再独立保存远端草稿，调用方应请求 `['UPLOAD', 'DRAFT']`。还要最终提交时追加 `'SUBMIT'`。检查 `evaluateVerified` 的整体结论和有效窗口，三方证据都须覆盖所选动作。`actions.DRAFT` 单项通过不能证明最终发布，也不能代替批准。
+
+示例配置没有声明 `DRAFT`。旧配置可继续按原动作判定，新增建稿请求会得到 `UNRESOLVED`，有有效禁止时为 `BLOCK`。请为新能力登记有依据的新版本。升级 TypeScript 调用方时检查穷举分支和 `Record<Action, …>`。本地编辑或保存文案不请求该动作。
+
+### alpha.6 规则歧义
+
+同一选择键和修订有多条候选时，只有来源和范围足以明确绑定另一账号，注册表才可排除该候选。例如另一候选声明不同账号，还包含未定义的范围字段，此时不能直接选择通用规则，`resolve` 返回 `AMBIGUOUS`。调用方需要先核实规则来源和适用范围。
