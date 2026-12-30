@@ -1,5 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { check } from '@kongbu0621/media-quality-core'
 import current from './current.json' with { type: 'json' }
 import { evaluate, evaluateVerified } from '../dist/index.js'
 import { input } from './fixtures.mjs'
@@ -77,6 +78,7 @@ test('a legacy DECODE label needs an attempted decode before it can establish da
   const historical = run(evaluate)
   assert.ok(historical.issues.some(i => i.code === 'DAMAGED'))
   const pending = run()
+  assert.equal(check(report).state, pending.actions.UPLOAD)
   assert.equal(pending.inputDigest, historical.inputDigest)
   assert.equal(pending.state, 'UNRESOLVED')
   assert.equal(pending.actions.UPLOAD, 'UNRESOLVED')
@@ -90,6 +92,7 @@ test('a legacy DECODE label needs an attempted decode before it can establish da
   const track = report.checkedStreams.find(row => row.index === audio.index)
   Object.assign(track, { status: 'INVALID', reason: 'DECODE_ERROR', exitCode: 1 })
   const damaged = run()
+  assert.equal(check(report).state, damaged.actions.UPLOAD)
   assert.equal(damaged.actions.UPLOAD, 'BLOCK')
   assert.equal(damaged.actions.QUERY, 'ALLOW')
   assert.ok(damaged.issues.some(i => i.path === 'video.report.status' && i.code === 'DECODE' && i.state === 'BLOCK'))

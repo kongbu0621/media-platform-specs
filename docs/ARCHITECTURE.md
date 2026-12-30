@@ -12,6 +12,10 @@
 
 由 Quality 的 `validateEvidence` 检查方向版本，正式入口沿用 `video.report` 前缀与 `FRAME_GEOMETRY_RECHECK_REQUIRED`。平台规则只选择尺寸口径与上限，不解析容器标签。历史投影仍可复算原输入摘要，不能用于授权。
 
+## 通用检查和正式核验的分工
+
+α18 的运行时仍只使用 Quality 的公开证据接口。联测另外使用 `check` 比较绑定一致的视频在两种解码失败情形下的结论。通用检查不会代替用户选择、工具上下文核验或平台规则判定。
+
 ## 正式证据的问题路径
 
 由 Quality 解释逐轨解码记录。若报告级 `DECODE` 缺乏实际解码依据，正式入口转述 `CONFLICTING_REPORT`，不沿用历史投影的 `DAMAGED` 结论。原输入的摘要保持不变。
