@@ -14,6 +14,8 @@
 
 ## 正式证据的问题路径
 
+由 Quality 解释逐轨解码记录。若报告级 `DECODE` 缺乏实际解码依据，正式入口转述 `CONFLICTING_REPORT`，不沿用历史投影的 `DAMAGED` 结论。原输入的摘要保持不变。
+
 `verifiedMedia` 把 Quality 的问题路径映射到调用方的 `Asset`。`primary` 和无效的 `expected.sha256`、`expected.byteLength` 属于素材选择。报告本身的字段才添加 `report` 前缀。整体报告出错时只保留一层 `report`。无法细分的输入问题定位到缺少的选择字段或对应素材。状态、错误码及各动作独立判定的顺序不变。普通预演和旧决策重放沿用原路径。
 
 ## 入口选择和动作映射

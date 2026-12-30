@@ -65,6 +65,35 @@ test('a decoder that could not start leaves only dependent actions unresolved', 
     assert.ok(!decision.issues.some(issue => issue.code === 'DAMAGED'))
   }
 })
+test('a legacy DECODE label needs an attempted decode before it can establish damage', () => {
+  const { facts, run, cap } = sample()
+  cap.requireQuery = true
+  const { report } = facts.video
+  Object.assign(report, { status: 'INVALID', reason: 'DECODE' })
+  for (const stream of report.streamInventory) delete stream.geometryFrames
+  for (const row of report.checkedStreams)
+    Object.assign(row, { status: 'INCOMPLETE', reason: 'TOOL_UNAVAILABLE', frames: 0, exitCode: null, range: null })
+
+  const historical = run(evaluate)
+  assert.ok(historical.issues.some(i => i.code === 'DAMAGED'))
+  const pending = run()
+  assert.equal(pending.inputDigest, historical.inputDigest)
+  assert.equal(pending.state, 'UNRESOLVED')
+  assert.equal(pending.actions.UPLOAD, 'UNRESOLVED')
+  assert.equal(pending.actions.QUERY, 'ALLOW')
+  assert.ok(pending.issues.some(i => i.path === 'video.report.reason' && i.code === 'CONFLICTING_REPORT'))
+  assert.ok(!pending.issues.some(i => i.code === 'DAMAGED' || i.state === 'BLOCK'))
+  assert.ok(!pending.measurements.some(m => m.path.startsWith('video.')))
+  assert.ok(pending.measurements.some(m => m.path.startsWith('cover.')))
+
+  const audio = report.streamInventory.find(s => s.kind === 'audio')
+  const track = report.checkedStreams.find(row => row.index === audio.index)
+  Object.assign(track, { status: 'INVALID', reason: 'DECODE_ERROR', exitCode: 1 })
+  const damaged = run()
+  assert.equal(damaged.actions.UPLOAD, 'BLOCK')
+  assert.equal(damaged.actions.QUERY, 'ALLOW')
+  assert.ok(damaged.issues.some(i => i.path === 'video.report.status' && i.code === 'DECODE' && i.state === 'BLOCK'))
+})
 test('remote draft needs independent rules, adapter and account evidence', () => {
   const { p, cap, run } = sample()
   cap.requested = ['UPLOAD', 'DRAFT']
