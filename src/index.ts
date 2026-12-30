@@ -115,6 +115,18 @@ function checkFields(fields: Fields, p: Limits, { block, unknown, measure }: Rep
     block('declaration', 'REQUIRED', '请完成必要声明')
 }
 
+// Quality checks both the caller's selection and the report. Only fields
+// from the report itself live below the asset's report key.
+function evidencePath(name: string, asset: Asset, path: string) {
+  if (path === 'primary') return name + '.primary'
+  if (path === 'expected.sha256' || path === 'expected.byteLength') return name + path.slice('expected'.length)
+  if (path === 'expected') {
+    const missing = ['primary', 'sha256', 'byteLength'].find(key => !Object.hasOwn(asset, key))
+    return missing ? name + '.' + missing : name
+  }
+  return name + '.report' + (path && path !== 'report' ? '.' + path : '')
+}
+
 // Partial Inspection/v1 projections remain usable for local previews and
 // replay of the exact decision made under the earlier rules. They never
 // establish that a current inspection has been completed.
@@ -132,7 +144,7 @@ function verifiedMedia(asset: Asset | undefined, name: 'video' | 'cover', rules:
   // Untrusted measurements cannot establish even a limit violation.
   if (!result.issues.length) return reporter.unknown(name, 'UNVERIFIED_MEDIA')
   for (const issue of result.issues) {
-    const path = name + '.report' + (issue.path ? '.' + issue.path : '')
+    const path = evidencePath(name, asset, issue.path)
     if ((issue.state ?? result.state) === 'BLOCK') reporter.block(path, issue.code, '请重新检查素材')
     else reporter.unknown(path, issue.code)
   }

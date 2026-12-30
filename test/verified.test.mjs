@@ -80,6 +80,38 @@ test('byte and size bindings, full geometry and independent prohibitions apply t
     assert.equal(run().state, 'ALLOW')
   }
 })
+
+for (const role of ['video', 'cover']) {
+  test('verified evidence names the selected ' + role + ' field or its actual report field', () => {
+    for (const [edit, path, code] of [
+      [a => a.primary = 1, 'primary', 'VIDEO_MISSING'],
+      [a => a.primary = -1, 'primary', 'BINDING'],
+      [a => delete a.primary, 'primary', 'BINDING'],
+      [a => delete a.sha256, 'sha256', 'BINDING'],
+      [a => delete a.byteLength, 'byteLength', 'BINDING'],
+      [a => a.sha256 = 'bad', 'sha256', 'BINDING'],
+      [a => a.byteLength = 0, 'byteLength', 'BINDING'],
+      [a => a.byteLength++, 'report.byteLength', 'BINDING'],
+      [a => a.sha256 = '0'.repeat(64), 'report.inputSha256', 'BINDING'],
+      [a => a.report.schema = 'Inspection/v2', 'report.schema', 'BINDING'],
+      [a => a.report.extension = true, 'report', 'UNKNOWN_FIELD'],
+      [a => delete a.report, 'report', 'INVALID_REPORT'],
+      [a => delete a.report.tools.binding, 'report.tools.binding', 'CONTEXT_MISMATCH'],
+      [a => a.report.streamInventory[0].rotation = 45, 'report.streamInventory[0]', 'DISPLAY_CONFLICT'],
+    ]) {
+      const { facts, cap, run } = sample()
+      cap.requireQuery = true
+      edit(facts[role])
+      const d = run()
+      assert.equal(d.state, 'UNRESOLVED', String(edit))
+      assert.equal(d.actions.QUERY, 'ALLOW')
+      assert.equal(d.actions.UPLOAD, role === 'video' ? 'UNRESOLVED' : 'ALLOW')
+      assert.equal(d.issues.find(issue => issue.code === code)?.path, role + '.' + path, String(edit))
+      assert.ok(!d.measurements.some(m => m.path.startsWith(role + '.')))
+    }
+  })
+}
+
 test('platform limits evolve independently of current inspection evidence', () => {
   const { p, run } = sample()
   p.cover.maxWidth = 319
