@@ -19,7 +19,8 @@ try {
     assert.equal(lstatSync(join(dir, 'node_modules/@kongbu0621', name)).isSymbolicLink(), false)
   cpSync('test/current.json', join(dir, 'current.json'))
   run(dir, process.execPath, '--input-type=module', '-e', `
-    import { evaluateVerified, exampleProfiles, exampleCapabilities } from '@kongbu0621/media-platform-specs'
+    import { evaluateVerified, exampleProfiles, exampleCapabilities, pilotFacts } from '@kongbu0621/media-platform-specs'
+    if (pilotFacts('douyin').account !== 'UNVERIFIED') throw Error('pilot capability')
     import facts from './current.json' with {type:'json'}
     const p = exampleProfiles()[0], cap = exampleCapabilities(p, 'one')
     cap.requested = ['UPLOAD']
