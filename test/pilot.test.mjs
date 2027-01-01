@@ -4,6 +4,8 @@ import { pilotFacts } from '../dist/index.js'
 
 test('publication documentation does not grant an account or establish lookup', () => {
   const douyin = pilotFacts('douyin')
+  assert.equal(douyin.checkedOn, '2027-01-02')
+  assert.equal(pilotFacts('wechat-channels').checkedOn, '2026-12-30')
   assert.equal(douyin.api.upload, 'DOCUMENTED')
   assert.equal(douyin.api.create, 'DOCUMENTED')
   assert.equal(douyin.api.remoteDraft, 'UNVERIFIED')

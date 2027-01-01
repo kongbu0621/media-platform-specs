@@ -14,7 +14,8 @@ export function pilotFacts(platform: PilotPlatform) {
   }
   return {
     platform, name: douyin ? '抖音' : '微信视频号',
-    checkedOn: '2026-12-30',
+    // Keep the last substantiated review per platform, including in archived kits.
+    checkedOn: douyin ? '2027-01-02' : '2026-12-30',
     portal: douyin ? 'https://creator.douyin.com/' : 'https://channels.weixin.qq.com/index',
     api,
     sources: douyin ? [docs + 'upload-video', docs + 'video-create'] :
